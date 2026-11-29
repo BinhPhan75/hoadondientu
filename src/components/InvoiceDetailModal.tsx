@@ -1523,18 +1523,11 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
   // Background prefetch and the viewer share one cached/in-flight download.
   useEffect(() => {
     const provider = effectiveInvoice ? resolveInvoiceProvider(effectiveInvoice) : undefined;
-    if (!effectiveInvoice || provider === 'MISA' || provider === 'VISNAM' || provider === 'MATBAO' || provider === 'WININVOICE') return;
+    if (!effectiveInvoice || provider === 'MISA' || provider === 'VISNAM' || provider === 'MATBAO' || provider === 'WININVOICE' || provider === 'MINVOICE') return;
     if (provider === 'EASYINVOICE') {
       const code = effectiveInvoice.lookupCode || effectiveInvoice.mhdon;
       if (code) {
         void handleViewOriginalEasyInvoice(true);
-      }
-      return;
-    }
-    if (provider === 'MINVOICE') {
-      const code = effectiveInvoice.lookupCode || effectiveInvoice.mhdon;
-      if (code) {
-        void handleMinvoiceDownload(true);
       }
       return;
     }
@@ -2474,7 +2467,7 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                   className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-semibold rounded-lg border border-teal-600 text-teal-200 bg-teal-950/70 hover:bg-teal-900 disabled:opacity-60 transition-colors shadow-xs"
                 >
                   {isDownloadingEasyInvoice ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-                  <span>{isDownloadingEasyInvoice ? 'Đang tải PDF M-Invoice...' : 'Tải PDF M-Invoice'}</span>
+                  <span>{isDownloadingEasyInvoice ? 'Đang tra cứu & tải HĐ gốc M-Invoice...' : 'Tra cứu & tải HĐ gốc M-Invoice'}</span>
                 </button>
                 <a
                   href={buildDirectLookupUrl(

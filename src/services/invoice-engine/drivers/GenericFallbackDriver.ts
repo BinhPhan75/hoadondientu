@@ -13,6 +13,7 @@ import { BaseInvoiceProviderDriver } from './InvoiceProviderDriver';
 import { ExtractedInvoiceInfo, DownloadResult, DownloadOptions, DriverMetadata } from '../types';
 import { parseGDTInvoiceXml } from '../../../utils/xmlParser';
 import { generateOfficialInvoiceHtml } from '../../../utils/officialInvoiceHtml';
+import { getEmbeddedRegularFont, getEmbeddedBoldFont } from '../../../utils/embeddedSerifFont';
 
 // Cache buffers font Unicode để tối ưu hiệu năng
 let regularFontBuffer: Buffer | null = null;
@@ -24,6 +25,11 @@ function loadUnicodeFonts(): boolean {
   const candidateDirs = [
     path.resolve(process.cwd(), 'assets/fonts'),
     path.resolve(process.cwd(), 'public/fonts'),
+    path.resolve(process.cwd(), 'dist/fonts'),
+    path.resolve(process.cwd(), 'api/fonts'),
+    path.resolve(__dirname, 'fonts'),
+    path.resolve(__dirname, '../fonts'),
+    '/usr/share/fonts/truetype/noto',
     '/usr/share/fonts/truetype/liberation'
   ];
 
@@ -42,7 +48,16 @@ function loadUnicodeFonts(): boolean {
       // Tiếp tục tìm thư mục kế tiếp
     }
   }
-  return false;
+
+  // Fallback qua bộ font nhúng: đảm bảo 100% môi trường serverless/Vercel không bao giờ thiếu font tiếng Việt
+  try {
+    regularFontBuffer = getEmbeddedRegularFont();
+    boldFontBuffer = getEmbeddedBoldFont();
+    italicFontBuffer = regularFontBuffer;
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function formatTaxRate(rate: any): string {

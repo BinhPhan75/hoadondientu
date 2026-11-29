@@ -6,7 +6,7 @@ const NORMALIZE = (value: string) => String(value || '')
   .replace(/[Đđ]/g, 'D').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
 
 export const minvoicePdfCacheKey = (invoice: GDTInvoice): string =>
-  getInvoiceOriginalCacheKey(invoice) + '|verified-original-v5';
+  getInvoiceOriginalCacheKey(invoice) + '|verified-original-v6';
 
 export async function importMinvoiceIssuerPdf(file: File, invoice: GDTInvoice): Promise<Blob> {
   if (!file || file.size < 100 || file.size > 25_000_000) {
