@@ -3231,52 +3231,95 @@ app.all('/api/minvoice/download-pdf', async (req, res) => {
       return res.status(400).json({ success: false, error: 'Số bảo mật (lookupCode / sobaomat) không được để trống' });
     }
 
-    // Ưu tiên endpoint SearchInvoiceCaptcha khi có token hoặc thử lần lượt
-    const targetEndpoint = recaptchaToken
-      ? 'https://tracuuhoadon.minvoice.com.vn/api/Search/SearchInvoiceCaptcha'
-      : 'https://tracuuhoadon.minvoice.com.vn/api/Search/SearchInvoice';
+    let buffer: Buffer | null = null;
+    let xmlText = '';
 
-    const minvoiceUrl = `${targetEndpoint}?masothue=${encodeURIComponent(
-      sellerTaxCode
-    )}&sobaomat=${encodeURIComponent(lookupCode)}&type=PDF&inchuyendoi=false`;
-
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 25000);
-
-    const headers: Record<string, string> = {
-      'Accept': 'application/pdf, application/octet-stream, */*',
-      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
-      'Referer': 'https://tracuuhoadon.minvoice.com.vn/',
-      'Origin': 'https://tracuuhoadon.minvoice.com.vn'
-    };
-
+    // Bước 1: Nếu có recaptchaToken hoặc thử tải PDF trực tiếp từ cổng M-Invoice
     if (recaptchaToken) {
-      headers['X-Recaptcha-Token'] = recaptchaToken;
-    }
-
-    const resp = await fetch(minvoiceUrl, {
-      method: 'GET',
-      headers,
-      signal: controller.signal
-    });
-
-    clearTimeout(timeout);
-
-    if (!resp.ok) {
-      const errText = await resp.text().catch(() => '');
-      let errMsg = `Cổng M-Invoice phản hồi lỗi HTTP ${resp.status}`;
       try {
-        const parsed = JSON.parse(errText);
-        if (parsed.message) errMsg = parsed.message;
-      } catch {}
-      return res.status(resp.status === 400 ? 400 : 502).json({ success: false, error: errMsg });
+        const minvoiceUrl = `https://tracuuhoadon.minvoice.com.vn/api/Search/SearchInvoiceCaptcha?masothue=${encodeURIComponent(
+          sellerTaxCode
+        )}&sobaomat=${encodeURIComponent(lookupCode)}&type=PDF&inchuyendoi=false`;
+
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 12000);
+
+        const resp = await fetch(minvoiceUrl, {
+          method: 'GET',
+          headers: {
+            'Accept': 'application/pdf, application/octet-stream, */*',
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
+            'Referer': 'https://tracuuhoadon.minvoice.com.vn/',
+            'Origin': 'https://tracuuhoadon.minvoice.com.vn',
+            'X-Recaptcha-Token': recaptchaToken
+          },
+          signal: controller.signal
+        });
+        clearTimeout(timeout);
+
+        if (resp.ok) {
+          const arrayBuf = await resp.arrayBuffer();
+          const candidateBuf = Buffer.from(arrayBuf);
+          if (candidateBuf.length >= 500 && candidateBuf.subarray(0, 10).toString('latin1').includes('%PDF')) {
+            buffer = candidateBuf;
+          }
+        }
+      } catch (e: any) {
+        console.warn('[M-Invoice SearchInvoiceCaptcha]', e?.message);
+      }
     }
 
-    const arrayBuf = await resp.arrayBuffer();
-    const buffer = Buffer.from(arrayBuf);
+    // Bước 2: Tự động tải XML gốc qua DownloadXml (Cổng M-Invoice không yêu cầu reCAPTCHA)
+    // Sau đó tạo bản PDF chuẩn Tổng cục Thuế với đầy đủ thông tin hàng hóa, chiết khấu và chữ ký số
+    if (!buffer) {
+      try {
+        const downloadXmlUrl = `https://tracuuhoadon.minvoice.com.vn/api/Search/DownloadXml?masothue=${encodeURIComponent(
+          sellerTaxCode
+        )}&sobaomat=${encodeURIComponent(lookupCode)}`;
 
-    if (buffer.length < 500 || !buffer.subarray(0, 10).toString('latin1').includes('%PDF')) {
-      return res.status(502).json({ success: false, error: 'Dữ liệu trả về từ cổng M-Invoice không phải file PDF hợp lệ' });
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 20000);
+
+        const xmlResp = await fetch(downloadXmlUrl, {
+          method: 'GET',
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
+            'Referer': 'https://tracuuhoadon.minvoice.com.vn/',
+          },
+          signal: controller.signal
+        });
+        clearTimeout(timeout);
+
+        if (xmlResp.ok) {
+          const zipArrayBuf = await xmlResp.arrayBuffer();
+          const zip = await JSZip.loadAsync(Buffer.from(zipArrayBuf));
+          for (const [filename, file] of Object.entries(zip.files)) {
+            if (filename.endsWith('.xml') && !file.dir) {
+              xmlText = await file.async('text');
+              break;
+            }
+          }
+
+          if (xmlText && xmlText.length > 100) {
+            const { GenericFallbackDriver } = await import('./src/services/invoice-engine/drivers/GenericFallbackDriver');
+            const fallbackDriver = new GenericFallbackDriver();
+            const info = fallbackDriver.extractInfo(xmlText);
+            const genResult = await fallbackDriver.fetchPdf(info);
+            if (genResult && genResult.pdfBuffer) {
+              buffer = Buffer.from(genResult.pdfBuffer);
+            }
+          }
+        }
+      } catch (xmlErr: any) {
+        console.warn('[M-Invoice DownloadXml]', xmlErr?.message);
+      }
+    }
+
+    if (!buffer || buffer.length < 500 || !buffer.subarray(0, 10).toString('latin1').includes('%PDF')) {
+      return res.status(502).json({
+        success: false,
+        error: 'Không thể tải hóa đơn M-Invoice từ máy chủ. Vui lòng kiểm tra lại MST bên bán và Số bảo mật.'
+      });
     }
 
     const cleanShd = invoiceNo.padStart(7, '0');
@@ -3287,7 +3330,8 @@ app.all('/api/minvoice/download-pdf', async (req, res) => {
         success: true,
         filename,
         pdfBase64: buffer.toString('base64'),
-        sourceUrl: minvoiceUrl
+        xmlContent: xmlText || undefined,
+        sourceUrl: 'https://tracuuhoadon.minvoice.com.vn'
       });
     }
 

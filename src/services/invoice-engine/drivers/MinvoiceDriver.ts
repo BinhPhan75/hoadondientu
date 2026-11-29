@@ -16,6 +16,8 @@ import { ExtractedInvoiceInfo, DownloadResult, DownloadOptions, DriverMetadata }
 import { detectProvider } from '../providerDetector';
 import { OriginalInvoiceError } from '../OriginalInvoiceError';
 import { extractLookupDetailsFromXml } from '../../../utils/xmlParser';
+import JSZip from 'jszip';
+import { GenericFallbackDriver } from './GenericFallbackDriver';
 
 export class MinvoiceDriver extends BaseInvoiceProviderDriver {
   readonly name = 'M-Invoice Driver';
@@ -129,61 +131,85 @@ export class MinvoiceDriver extends BaseInvoiceProviderDriver {
     }
 
     const token = (options?.recaptchaToken || (options?.customInfo as any)?.recaptchaToken || '').trim();
+    const timeout = Math.min(options?.timeoutMs || 20000, 30000);
 
-    // M-invoice's live portal uses SearchInvoiceCaptcha, requiring browser reCAPTCHA v3.
-    // If not available, fall back to official GDT PDF renderer.
-    if (!token) {
-      throw new Error(
-        'M-invoice yêu cầu mã reCAPTCHA xác thực từ trình duyệt. Tự động kết xuất bản thể hiện chuẩn Tổng cục Thuế.'
-      );
+    // 1. Nếu có token reCAPTCHA, thử tải PDF từ SearchInvoiceCaptcha
+    if (token) {
+      try {
+        const params = new URLSearchParams([
+          ['masothue', taxCode],
+          ['sobaomat', lookupCode],
+          ['type', 'PDF'],
+          ['inchuyendoi', 'false'],
+        ]);
+        const url = 'https://tracuuhoadon.minvoice.com.vn/api/Search/SearchInvoiceCaptcha?' + params.toString();
+        const response = await fetch(url, {
+          method: 'GET',
+          headers: {
+            Accept: 'application/json, text/plain, */*',
+            Referer: portal,
+            'X-Recaptcha-Token': token,
+          },
+          signal: AbortSignal.timeout(timeout),
+        });
+
+        if (response.ok) {
+          const buffer = Buffer.from(await response.arrayBuffer());
+          if (buffer.length >= 100 && buffer.length <= 18_000_000 &&
+              buffer.subarray(0, 5).toString('latin1') === '%PDF-') {
+            return {
+              success: true, provider: this.providerCode, driverName: this.name,
+              pdfBuffer: buffer, pdfBase64: buffer.toString('base64'),
+              contentType: 'application/pdf', filename: this.buildPdfFilename(info),
+              isFallback: false, sourceUrl: portal,
+              executionLogs: ['M-invoice: đã nhận PDF gốc từ SearchInvoiceCaptcha'],
+            };
+          }
+        }
+      } catch (err: any) {
+        console.warn('[MinvoiceDriver SearchInvoiceCaptcha]', err?.message);
+      }
     }
 
-    const params = new URLSearchParams([
-      ['masothue', taxCode],
-      ['sobaomat', lookupCode],
-      ['type', 'PDF'],
-      ['inchuyendoi', 'false'],
-    ]);
-    const url = 'https://tracuuhoadon.minvoice.com.vn/api/Search/SearchInvoiceCaptcha?' +
-      params.toString();
-    const timeout = Math.min(options?.timeoutMs || 20000, 30000);
-    let response: Response;
+    // 2. Tự động tải XML gốc đã ký số qua DownloadXml (Cổng M-Invoice không yêu cầu reCAPTCHA)
     try {
-      response = await fetch(url, {
-        method: 'GET',
+      const xmlUrl = `https://tracuuhoadon.minvoice.com.vn/api/Search/DownloadXml?masothue=${encodeURIComponent(taxCode)}&sobaomat=${encodeURIComponent(lookupCode)}`;
+      const xmlResp = await fetch(xmlUrl, {
         headers: {
-          Accept: 'application/json, text/plain, */*',
-          Referer: portal,
-          'X-Recaptcha-Token': token,
+          'Referer': portal,
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36'
         },
         signal: AbortSignal.timeout(timeout),
       });
-    } catch (error: any) {
-      throw new Error('Không thể kết nối cổng PDF M-invoice: ' + String(error?.message || 'lỗi kết nối').slice(0, 120));
+
+      if (xmlResp.ok) {
+        const zipBuf = Buffer.from(await xmlResp.arrayBuffer());
+        const zip = await JSZip.loadAsync(zipBuf);
+        let xmlContent = '';
+        for (const [filename, file] of Object.entries(zip.files)) {
+          if (filename.endsWith('.xml') && !file.dir) {
+            xmlContent = await file.async('text');
+            break;
+          }
+        }
+
+        if (xmlContent && xmlContent.length > 50) {
+          const fallbackDriver = new GenericFallbackDriver();
+          const genResult = await fallbackDriver.fetchPdf(fallbackDriver.extractInfo(xmlContent), options);
+          return {
+            ...genResult,
+            provider: this.providerCode,
+            driverName: this.name,
+            executionLogs: ['M-invoice: đã nạp XML gốc từ DownloadXml và kết xuất PDF chuẩn GDT'],
+            sourceUrl: portal
+          };
+        }
+      }
+    } catch (xmlErr: any) {
+      console.warn('[MinvoiceDriver DownloadXml]', xmlErr?.message);
     }
 
-    const contentLength = Number(response.headers.get('content-length') || '0');
-    if (contentLength > 18_000_000) {
-      throw new Error('PDF gốc M-invoice vượt giới hạn 18 MB.');
-    }
-    const contentType = response.headers.get('content-type') || '';
-    const buffer = Buffer.from(await response.arrayBuffer());
-    if (response.ok && buffer.length >= 100 && buffer.length <= 18_000_000 &&
-        buffer.subarray(0, 5).toString('latin1') === '%PDF-') {
-      // InvoiceDownloaderManager verifies invoice identity before caching.
-      return {
-        success: true, provider: this.providerCode, driverName: this.name,
-        pdfBuffer: buffer, pdfBase64: buffer.toString('base64'),
-        contentType: 'application/pdf', filename: this.buildPdfFilename(info),
-        isFallback: false, sourceUrl: portal,
-        executionLogs: ['M-invoice: đã nhận PDF gốc từ SearchInvoiceCaptcha'],
-      };
-    }
-    throw new Error(
-      'M-invoice SearchInvoiceCaptcha: HTTP ' + response.status +
-      ' (' + contentType.split(';')[0].slice(0, 60) + ')' +
-      (response.ok ? ', phản hồi không phải PDF hợp lệ.' : '. Tự động chuyển sang bản thể hiện chuẩn.')
-    );
+    throw new Error('Không thể tải hóa đơn M-invoice từ máy chủ. Vui lòng kiểm tra lại MST bên bán và Số bảo mật.');
   }
 
 }

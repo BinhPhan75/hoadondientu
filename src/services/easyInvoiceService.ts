@@ -141,44 +141,39 @@ function createBinarizedBmp(decoded: { width: number; height: number; data: Buff
  * - Trên môi trường cục bộ (Local/Server): Thử Tesseract.js với timeout chặt chẽ (2.0s), nếu không đạt thì fallback sang Gemini.
  */
 export async function solveEasyInvoiceCaptcha(captchaBuf: Buffer): Promise<{ code: string; confidence: number; engine: string }> {
-  const hasGeminiKey = Boolean(process.env.GEMINI_API_KEY);
-
-  // 1. Trên Vercel hoặc Serverless: Ưu tiên trực tiếp Gemini Vision
-  if (isServerless && hasGeminiKey) {
-    try {
-      console.log('[EasyInvoice] Môi trường Vercel/Serverless: Sử dụng Gemini Vision giải Captcha trực tiếp...');
-      const digits = await solveCaptchaWithGemini(captchaBuf, EASYINVOICE_CAPTCHA_PROMPT);
-      if (digits && digits.length === 4) {
-        console.log(`[EasyInvoice] Gemini giải Captcha thành công trên Vercel: "${digits}"`);
-        return { code: digits, confidence: 99, engine: 'gemini' };
-      }
-    } catch (geminiErr: any) {
-      throw geminiErr;
-    }
-  }
-
-  // 2. Thử giải bằng Tesseract.js cục bộ (khi ở local dev hoặc khi Gemini chưa có kết quả)
-  // Với cơ chế timeout chặt chẽ (2.0s) để không bao giờ bị nghẽn request
+  // 1. LUÔN LUÔN ƯU TIÊN SỐ 1: Giải bằng OCR Tesseract nội bộ (chạy offline, không phụ thuộc API ngoài, không tốn hạn mức)
   try {
     const tessResult = await solveCaptchaWithTesseract(captchaBuf, {
       digitsOnly: true,
       expectedLength: 4,
       preprocessEasyInvoice: true,
-      timeoutMs: 2000,
+      timeoutMs: 3500,
     });
-    if (tessResult.code && tessResult.code.length === 4) {
-      console.log(`[EasyInvoice] Tesseract.js giải Captcha thành công: "${tessResult.code}" (Độ tin cậy: ${tessResult.confidence}%)`);
+    if (tessResult.code && /^\d{4}$/.test(tessResult.code)) {
+      console.log(`[EasyInvoice] Tesseract nội bộ giải Captcha thành công: "${tessResult.code}" (Độ tin cậy: ${tessResult.confidence}%)`);
       return { code: tessResult.code, confidence: tessResult.confidence, engine: 'tesseract' };
     }
-    console.log(`[EasyInvoice] Tesseract đọc được "${tessResult.code}" (${tessResult.code.length} ký tự), chuyển sang Gemini...`);
+    console.log(`[EasyInvoice] Tesseract nội bộ đọc được "${tessResult.code}", thử phương án bổ trợ...`);
   } catch (err: any) {
-    console.warn(`[EasyInvoice] Tesseract.js gặp lỗi hoặc timeout: ${err.message}, thử Gemini...`);
+    console.warn(`[EasyInvoice] Tesseract.js nội bộ: ${err.message}`);
   }
 
-  // 3. Fallback sang Gemini Vision
-  const digits = await solveCaptchaWithGemini(captchaBuf, EASYINVOICE_CAPTCHA_PROMPT);
-  console.log(`[EasyInvoice] Gemini giải Captcha thành công: "${digits}"`);
-  return { code: digits, confidence: 99, engine: 'gemini' };
+  // 2. Phương án dự phòng: Chỉ thử Gemini nếu có cấu hình API key
+  const hasGeminiKey = Boolean(process.env.GEMINI_API_KEY || process.env.API_KEY || process.env.GOOGLE_API_KEY);
+  if (hasGeminiKey) {
+    try {
+      const digits = await solveCaptchaWithGemini(captchaBuf, EASYINVOICE_CAPTCHA_PROMPT, { timeoutMs: 10000 });
+      if (digits && /^\d{4}$/.test(digits)) {
+        console.log(`[EasyInvoice] Gemini giải Captcha thành công: "${digits}"`);
+        return { code: digits, confidence: 99, engine: 'gemini' };
+      }
+    } catch (geminiErr: any) {
+      console.warn(`[EasyInvoice] Gemini Vision dự phòng không khả dụng (${geminiErr?.message || geminiErr})`);
+      // Tuyệt đối không rethrow lỗi hạn mức AI để tránh làm gián đoạn ứng dụng
+    }
+  }
+
+  throw new Error('Chưa tự động nhận diện được mã Captcha 4 số.');
 }
 
 export interface EasyInvoiceDownloadParams {

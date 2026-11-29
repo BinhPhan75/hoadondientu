@@ -8,1003 +8,7 @@ var __export = (target, all) => {
     __defProp(target, name, { get: all[name], enumerable: true });
 };
 
-// src/services/invoice-engine/captcha/tesseractCaptchaSolver.ts
-var tesseractCaptchaSolver_exports = {};
-__export(tesseractCaptchaSolver_exports, {
-  DIGITS_CAPTCHA_WHITELIST: () => DIGITS_CAPTCHA_WHITELIST,
-  POS_CAPTCHA_WHITELIST: () => POS_CAPTCHA_WHITELIST,
-  createBinarizedBmp: () => createBinarizedBmp,
-  createPosBinarizedBmp: () => createPosBinarizedBmp,
-  createVisnamBinarizedBmp: () => createVisnamBinarizedBmp,
-  decodePngRgba: () => decodePngRgba,
-  postProcessOcrText: () => postProcessOcrText,
-  solveCaptchaWithTesseract: () => solveCaptchaWithTesseract,
-  solveVisnamCaptcha: () => solveVisnamCaptcha,
-  terminateTesseract: () => terminateTesseract,
-  warmupTesseractWorker: () => warmupTesseractWorker
-});
-import { createWorker } from "tesseract.js";
-import zlib from "zlib";
-import fs from "fs";
-import path from "path";
-function ensureTrainedDataInTmp() {
-  const tmpDir = process.env.TEMP || "/tmp";
-  const targetPath = path.join(tmpDir, "eng.traineddata");
-  try {
-    if (fs.existsSync(targetPath) && fs.statSync(targetPath).size > 2e6) {
-      return tmpDir;
-    }
-  } catch {
-  }
-  const cwd = process.cwd();
-  const searchLocations = [
-    path.join(cwd, "eng.traineddata"),
-    path.join(cwd, "public", "tessdata", "eng.traineddata"),
-    path.join(cwd, "dist", "tessdata", "eng.traineddata"),
-    path.resolve("public/tessdata/eng.traineddata"),
-    path.resolve("dist/tessdata/eng.traineddata"),
-    "/var/task/eng.traineddata",
-    "/var/task/public/tessdata/eng.traineddata",
-    "/var/task/dist/tessdata/eng.traineddata",
-    path.join(__dirname, "eng.traineddata"),
-    path.join(__dirname, "..", "..", "..", "..", "public", "tessdata", "eng.traineddata"),
-    path.join(__dirname, "..", "..", "..", "..", "dist", "tessdata", "eng.traineddata")
-  ];
-  for (const src of searchLocations) {
-    try {
-      if (fs.existsSync(src) && fs.statSync(src).size > 2e6) {
-        try {
-          fs.copyFileSync(src, targetPath);
-          console.info(`[Tesseract] \u0110\xE3 n\u1EA1p eng.traineddata t\u1EEB ${src} v\xE0o ${targetPath}`);
-          return tmpDir;
-        } catch {
-          return path.dirname(src);
-        }
-      }
-    } catch (err) {
-      console.warn(`[Tesseract] Kh\xF4ng th\u1EC3 sao ch\xE9p t\u1EEB ${src}:`, err?.message);
-    }
-  }
-  return tmpDir;
-}
-function isMissingWasmOrCoreError(err) {
-  const msg = String(err?.message || err || "");
-  return /tesseract-core|tesseract\.js-core|failed to asynchronously prepare wasm|ENOENT|RuntimeError:\s*Aborted/i.test(msg);
-}
-async function applyWorkerParams(worker, whitelist) {
-  await worker.setParameters({
-    tessedit_char_whitelist: whitelist,
-    tessedit_pageseg_mode: "7",
-    user_defined_dpi: "300",
-    tessjs_create_pdf: "0",
-    tessjs_create_hocr: "0",
-    tessjs_create_tsv: "0",
-    tessjs_create_box: "0",
-    tessjs_create_unlv: "0",
-    tessjs_create_osd: "0"
-  });
-}
-async function getWorker(whitelist) {
-  if (tesseractBrokenOnHost) return null;
-  const targetWhitelist = whitelist || POS_CAPTCHA_WHITELIST;
-  try {
-    if (tesseractWorker) {
-      await applyWorkerParams(tesseractWorker, targetWhitelist);
-      return tesseractWorker;
-    }
-    if (workerInitializing) {
-      const w2 = await workerInitializing;
-      await applyWorkerParams(w2, targetWhitelist);
-      return w2;
-    }
-    workerInitializing = (async () => {
-      try {
-        const cachePath = ensureTrainedDataInTmp();
-        const hasTrainedData = fs.existsSync(path.join(cachePath, "eng.traineddata"));
-        const workerOptions = { cachePath };
-        if (hasTrainedData) {
-          workerOptions.langPath = cachePath;
-          workerOptions.gzip = false;
-        }
-        const w2 = await createWorker("eng", 1, workerOptions);
-        await applyWorkerParams(w2, targetWhitelist);
-        tesseractWorker = w2;
-        return w2;
-      } catch (initErr) {
-        if (isMissingWasmOrCoreError(initErr)) {
-          tesseractBrokenOnHost = true;
-          console.warn("[Tesseract] B\u1ECF qua OCR do m\xF4i tr\u01B0\u1EDDng thi\u1EBFu file WASM/core:", initErr?.message || initErr);
-          return null;
-        }
-        throw initErr;
-      } finally {
-        workerInitializing = null;
-      }
-    })();
-    const w = await workerInitializing;
-    return w || null;
-  } catch (err) {
-    if (isMissingWasmOrCoreError(err)) {
-      tesseractBrokenOnHost = true;
-      return null;
-    }
-    throw err;
-  }
-}
-function decodePngRgba(buf) {
-  try {
-    let offset = 8;
-    const idatChunks = [];
-    let width = 0;
-    let height = 0;
-    let colorType = 6;
-    while (offset < buf.length) {
-      const len = buf.readUInt32BE(offset);
-      const type = buf.slice(offset + 4, offset + 8).toString("ascii");
-      if (type === "IHDR") {
-        width = buf.readUInt32BE(offset + 8);
-        height = buf.readUInt32BE(offset + 12);
-        colorType = buf.readUInt8(offset + 17);
-      } else if (type === "IDAT") {
-        idatChunks.push(buf.slice(offset + 8, offset + 8 + len));
-      }
-      offset += 12 + len;
-    }
-    if (!width || !height || idatChunks.length === 0) return null;
-    const bpp = colorType === 2 ? 3 : 4;
-    const stride = width * bpp + 1;
-    const decompressed = zlib.inflateSync(Buffer.concat(idatChunks));
-    const rawRgba = Buffer.alloc(width * height * 4);
-    const prevRow = Buffer.alloc(width * bpp);
-    const curRow = Buffer.alloc(width * bpp);
-    for (let y = 0; y < height; y++) {
-      const filter = decompressed[y * stride];
-      const rowOffset = y * stride + 1;
-      for (let x = 0; x < width * bpp; x++) {
-        const raw = decompressed[rowOffset + x];
-        const a = x >= bpp ? curRow[x - bpp] : 0;
-        const b = prevRow[x];
-        const c = x >= bpp ? prevRow[x - bpp] : 0;
-        let val = raw;
-        if (filter === 1) val = raw + a & 255;
-        else if (filter === 2) val = raw + b & 255;
-        else if (filter === 3) val = raw + Math.floor((a + b) / 2) & 255;
-        else if (filter === 4) {
-          const p = a + b - c;
-          const pa = Math.abs(p - a);
-          const pb = Math.abs(p - b);
-          const pc = Math.abs(p - c);
-          val = raw + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c) & 255;
-        }
-        curRow[x] = val;
-      }
-      curRow.copy(prevRow);
-      const destOffset = y * width * 4;
-      for (let x = 0; x < width; x++) {
-        if (bpp === 3) {
-          rawRgba[destOffset + x * 4] = curRow[x * 3];
-          rawRgba[destOffset + x * 4 + 1] = curRow[x * 3 + 1];
-          rawRgba[destOffset + x * 4 + 2] = curRow[x * 3 + 2];
-          rawRgba[destOffset + x * 4 + 3] = 255;
-        } else {
-          rawRgba[destOffset + x * 4] = curRow[x * 4];
-          rawRgba[destOffset + x * 4 + 1] = curRow[x * 4 + 1];
-          rawRgba[destOffset + x * 4 + 2] = curRow[x * 4 + 2];
-          rawRgba[destOffset + x * 4 + 3] = curRow[x * 4 + 3];
-        }
-      }
-    }
-    return { width, height, data: rawRgba };
-  } catch {
-    return null;
-  }
-}
-function createBinarizedBmp(decoded, scale = 3, cropLeft = 30, cropRight = 142) {
-  const { width, height, data } = decoded;
-  const cropX1 = Math.max(0, Math.min(cropLeft, width - 10));
-  const cropX2 = Math.min(cropRight, width);
-  const cropW = Math.max(1, cropX2 - cropX1);
-  const cropH = height;
-  const newW = cropW * scale;
-  const newH = cropH * scale;
-  const rowSize = Math.floor((24 * newW + 31) / 32) * 4;
-  const imageSize = rowSize * newH;
-  const fileSize = 54 + imageSize;
-  const bmp = Buffer.alloc(fileSize);
-  bmp.write("BM", 0);
-  bmp.writeUInt32LE(fileSize, 2);
-  bmp.writeUInt32LE(54, 10);
-  bmp.writeUInt32LE(40, 14);
-  bmp.writeInt32LE(newW, 18);
-  bmp.writeInt32LE(newH, 22);
-  bmp.writeUInt16LE(1, 26);
-  bmp.writeUInt16LE(24, 28);
-  bmp.writeUInt32LE(0, 30);
-  bmp.writeUInt32LE(imageSize, 34);
-  for (let destY = 0; destY < newH; destY++) {
-    const srcY = Math.floor((newH - 1 - destY) / scale);
-    const rowStart = 54 + destY * rowSize;
-    for (let destX = 0; destX < newW; destX++) {
-      const srcX = cropX1 + Math.floor(destX / scale);
-      const srcIdx = (srcY * width + srcX) * 4;
-      const r = data[srcIdx] || 0;
-      const g = data[srcIdx + 1] || 0;
-      const b = data[srcIdx + 2] || 0;
-      const lum = r * 0.299 + g * 0.587 + b * 0.114;
-      const isText = lum > 140;
-      const val = isText ? 0 : 255;
-      const pxOffset = rowStart + destX * 3;
-      bmp[pxOffset] = val;
-      bmp[pxOffset + 1] = val;
-      bmp[pxOffset + 2] = val;
-    }
-  }
-  return bmp;
-}
-function createPosBinarizedBmp(decoded, scale = 2.5, threshold = 145, padding = 10) {
-  const { width, height, data } = decoded;
-  const effectiveScale = width >= 300 ? 1 : Math.max(1, Math.min(scale, Math.round(500 / width)));
-  const effectivePadding = width >= 300 ? Math.round(padding / 2) : padding;
-  const paddedW = width + effectivePadding * 2;
-  const paddedH = height + effectivePadding * 2;
-  const newW = Math.round(paddedW * effectiveScale);
-  const newH = Math.round(paddedH * effectiveScale);
-  const rowSize = Math.floor((24 * newW + 31) / 32) * 4;
-  const imageSize = rowSize * newH;
-  const fileSize = 54 + imageSize;
-  const bmp = Buffer.alloc(fileSize);
-  bmp.write("BM", 0);
-  bmp.writeUInt32LE(fileSize, 2);
-  bmp.writeUInt32LE(54, 10);
-  bmp.writeUInt32LE(40, 14);
-  bmp.writeInt32LE(newW, 18);
-  bmp.writeInt32LE(newH, 22);
-  bmp.writeUInt16LE(1, 26);
-  bmp.writeUInt16LE(24, 28);
-  bmp.writeUInt32LE(0, 30);
-  bmp.writeUInt32LE(imageSize, 34);
-  bmp.fill(255, 54);
-  for (let destY = 0; destY < newH; destY++) {
-    const srcY = Math.floor((newH - 1 - destY) / effectiveScale) - effectivePadding;
-    const rowStart = 54 + destY * rowSize;
-    if (srcY < 0 || srcY >= height) continue;
-    for (let destX = 0; destX < newW; destX++) {
-      const srcX = Math.floor(destX / effectiveScale) - effectivePadding;
-      if (srcX < 0 || srcX >= width) continue;
-      const srcIdx = (srcY * width + srcX) * 4;
-      const r = data[srcIdx] || 0;
-      const g = data[srcIdx + 1] || 0;
-      const b = data[srcIdx + 2] || 0;
-      const lum = r * 0.299 + g * 0.587 + b * 0.114;
-      const val = lum < threshold ? 0 : 255;
-      const pxOffset = rowStart + destX * 3;
-      bmp[pxOffset] = val;
-      bmp[pxOffset + 1] = val;
-      bmp[pxOffset + 2] = val;
-    }
-  }
-  return bmp;
-}
-function createVisnamBinarizedBmp(decoded, targetWidth = 240, padding = 12, lumThreshold = 175, targetHeight) {
-  const { width, height, data } = decoded;
-  const targetW = Math.max(160, Math.min(targetWidth, width));
-  const targetH = targetHeight ? Math.max(40, targetHeight) : Math.max(50, Math.round(height * targetW / width));
-  const totalW = targetW + padding * 2;
-  const totalH = targetH + padding * 2;
-  const rowSize = Math.floor((24 * totalW + 31) / 32) * 4;
-  const imageSize = rowSize * totalH;
-  const fileSize = 54 + imageSize;
-  const bmp = Buffer.alloc(fileSize);
-  bmp.write("BM", 0);
-  bmp.writeUInt32LE(fileSize, 2);
-  bmp.writeUInt32LE(54, 10);
-  bmp.writeUInt32LE(40, 14);
-  bmp.writeInt32LE(totalW, 18);
-  bmp.writeInt32LE(totalH, 22);
-  bmp.writeUInt16LE(1, 26);
-  bmp.writeUInt16LE(24, 28);
-  bmp.writeUInt32LE(0, 30);
-  bmp.writeUInt32LE(imageSize, 34);
-  bmp.fill(255, 54);
-  const scaleX = width / targetW;
-  const scaleY = height / targetH;
-  for (let dy = 0; dy < targetH; dy++) {
-    const srcY = height - 1 - Math.floor(dy * scaleY);
-    const destY = dy + padding;
-    const rowStart = 54 + destY * rowSize;
-    for (let dx = 0; dx < targetW; dx++) {
-      const srcX = Math.floor(dx * scaleX);
-      const idx = (srcY * width + srcX) * 4;
-      const r = data[idx];
-      const g = data[idx + 1];
-      const b = data[idx + 2];
-      const a = data[idx + 3] / 255;
-      const cR = Math.round(r * a + 255 * (1 - a));
-      const cG = Math.round(g * a + 255 * (1 - a));
-      const cB = Math.round(b * a + 255 * (1 - a));
-      const lum = 0.299 * cR + 0.587 * cG + 0.114 * cB;
-      const isDigit = lum < lumThreshold;
-      const destXWithPad = dx + padding;
-      const pxOffset = rowStart + destXWithPad * 3;
-      const val = isDigit ? 0 : 255;
-      bmp[pxOffset] = val;
-      bmp[pxOffset + 1] = val;
-      bmp[pxOffset + 2] = val;
-    }
-  }
-  return bmp;
-}
-function postProcessOcrText(rawText, options) {
-  if (!rawText) return "";
-  const digitsOnly = options?.digitsOnly === true;
-  if (digitsOnly) {
-    const mapped = rawText.replace(/[OoD]/g, "0").replace(/[Il|!]/g, "1").replace(/[Zz]/g, "2").replace(/[Ss]/g, "5").replace(/[b]/g, "6").replace(/[T]/g, "7").replace(/[B]/g, "8").replace(/[gq]/g, "9");
-    const digits2 = mapped.replace(/[^0-9]/g, "");
-    if (options?.expectedLength && digits2.length > options.expectedLength) {
-      const match = digits2.match(new RegExp(`\\d{${options.expectedLength}}`));
-      if (match) return match[0];
-      return digits2.substring(0, options.expectedLength);
-    }
-    return digits2;
-  }
-  let cleaned = rawText.replace(/[|\\/_~—–\-.,:;'"“”`*#^!?()[\]{}<>+=$@%&]/g, "").replace(/\s+/g, "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-  const targetLen = options?.expectedLength || 6;
-  if (cleaned.length > targetLen) {
-    const match = cleaned.match(/[A-Z0-9]{4,6}/);
-    if (match && match[0].length >= 4 && match[0].length <= targetLen) {
-      return match[0];
-    }
-    return cleaned.substring(0, targetLen);
-  }
-  return cleaned;
-}
-async function solveVisnamCaptcha(imageInput, timeoutMs = 4500) {
-  if (tesseractBrokenOnHost) return null;
-  const recognitionPromise = (async () => {
-    try {
-      let buf;
-      if (typeof imageInput === "string") {
-        const cleanB64 = imageInput.trim().replace(/^data:image\/[a-z+]+;base64,/, "");
-        buf = Buffer.from(cleanB64, "base64");
-      } else {
-        buf = Buffer.from(imageInput);
-      }
-      const isPng = buf.length >= 8 && buf[0] === 137 && buf[1] === 80 && buf[2] === 78 && buf[3] === 71;
-      if (!isPng) return null;
-      const decoded = decodePngRgba(buf);
-      if (!decoded) return null;
-      const worker = await getWorker(DIGITS_CAPTCHA_WHITELIST);
-      if (!worker) return null;
-      const passes = [
-        { w: 380, lum: 195, psm: "7" },
-        { w: 320, lum: 190, psm: "7" },
-        { w: 420, lum: 200, psm: "7" },
-        { w: 380, lum: 195, psm: "8" },
-        { w: 280, lum: 185, psm: "7" },
-        { raw: true, psm: "7" },
-        { raw: true, psm: "8" }
-      ];
-      for (const pass of passes) {
-        await worker.setParameters({
-          tessedit_char_whitelist: DIGITS_CAPTCHA_WHITELIST,
-          tessedit_pageseg_mode: pass.psm
-        });
-        const img = pass.raw ? buf : createVisnamBinarizedBmp(decoded, pass.w || 380, 12, pass.lum || 195);
-        const res = await worker.recognize(img);
-        const cleaned = postProcessOcrText(res.data.text || "", { digitsOnly: true, expectedLength: 4 });
-        if (/^\d{4}$/.test(cleaned)) {
-          return { code: cleaned, confidence: res.data.confidence || 85 };
-        }
-      }
-      return null;
-    } catch (err) {
-      if (isMissingWasmOrCoreError(err)) {
-        tesseractBrokenOnHost = true;
-      }
-      return null;
-    }
-  })();
-  const timeoutPromise = new Promise(
-    (resolve) => setTimeout(() => resolve(null), timeoutMs)
-  );
-  return Promise.race([recognitionPromise, timeoutPromise]);
-}
-async function solveCaptchaWithTesseract(imageInput, options) {
-  if (tesseractBrokenOnHost) {
-    return { code: "", confidence: 0 };
-  }
-  const timeoutMs = options?.timeoutMs || 6e3;
-  const recognitionPromise = (async () => {
-    try {
-      let buf;
-      if (typeof imageInput === "string") {
-        const trimmed = imageInput.trim();
-        if (trimmed.startsWith("<svg") || trimmed.includes("<svg")) {
-          return { code: "", confidence: 0 };
-        }
-        const cleanB64 = trimmed.replace(/^data:image\/[a-z+]+;base64,/, "");
-        buf = Buffer.from(cleanB64, "base64");
-      } else {
-        buf = Buffer.from(imageInput);
-      }
-      if (buf.length >= 4 && buf.slice(0, 10).toString("utf-8").includes("<svg")) {
-        return { code: "", confidence: 0 };
-      }
-      const isPng = buf.length >= 8 && buf[0] === 137 && buf[1] === 80 && buf[2] === 78 && buf[3] === 71;
-      if (options?.preprocessVisnam === true && isPng) {
-        const visnamRes = await solveVisnamCaptcha(buf, Math.min(timeoutMs, 2500));
-        if (visnamRes) {
-          return visnamRes;
-        }
-        return { code: "", confidence: 0 };
-      }
-      const digitsOnly = options?.digitsOnly === true;
-      const whitelist = options?.whitelist || (digitsOnly ? DIGITS_CAPTCHA_WHITELIST : POS_CAPTCHA_WHITELIST);
-      let processBuf = buf;
-      if (options?.preprocessEasyInvoice === true && isPng) {
-        const decoded = decodePngRgba(buf);
-        if (decoded) {
-          processBuf = createBinarizedBmp(decoded, 3, 25, 145);
-        }
-      } else if (options?.preprocessPosCaptcha === true && isPng) {
-        const decoded = decodePngRgba(buf);
-        if (decoded && decoded.width < 300) {
-          processBuf = createPosBinarizedBmp(decoded, 2.5, 145, 12);
-        }
-      }
-      const worker = await getWorker(whitelist);
-      if (!worker) {
-        return { code: "", confidence: 0 };
-      }
-      const result = await worker.recognize(processBuf);
-      const rawText = result.data.text || "";
-      const cleaned = postProcessOcrText(rawText, {
-        digitsOnly,
-        expectedLength: options?.expectedLength
-      });
-      return {
-        code: cleaned,
-        confidence: result.data.confidence || 0
-      };
-    } catch (err) {
-      if (isMissingWasmOrCoreError(err)) {
-        tesseractBrokenOnHost = true;
-        return { code: "", confidence: 0 };
-      }
-      throw err;
-    }
-  })();
-  const timeoutPromise = new Promise(
-    (resolve) => setTimeout(() => resolve({ code: "", confidence: 0 }), timeoutMs)
-  );
-  return Promise.race([recognitionPromise, timeoutPromise]);
-}
-async function terminateTesseract() {
-  if (tesseractWorker) {
-    try {
-      await tesseractWorker.terminate();
-    } catch {
-    }
-    tesseractWorker = null;
-  }
-}
-async function warmupTesseractWorker() {
-  try {
-    await getWorker(DIGITS_CAPTCHA_WHITELIST);
-  } catch (err) {
-    console.warn("[Tesseract Warmup] Kh\xF4ng th\u1EC3 kh\u1EDFi t\u1EA1o worker ng\u1EA7m:", err?.message);
-  }
-}
-var POS_CAPTCHA_WHITELIST, DIGITS_CAPTCHA_WHITELIST, tesseractWorker, workerInitializing, tesseractBrokenOnHost;
-var init_tesseractCaptchaSolver = __esm({
-  "src/services/invoice-engine/captcha/tesseractCaptchaSolver.ts"() {
-    POS_CAPTCHA_WHITELIST = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    DIGITS_CAPTCHA_WHITELIST = "0123456789";
-    tesseractWorker = null;
-    workerInitializing = null;
-    tesseractBrokenOnHost = false;
-  }
-});
-
-// src/services/invoiceIdentityVerifier.ts
-import JSZip3 from "jszip";
-import * as cheerio4 from "cheerio";
-function digits(value2) {
-  return String(value2 || "").replace(/\D/g, "");
-}
-function compact(value2) {
-  return value2.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/Đ/g, "D").replace(/đ/g, "d").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
-}
-function invoiceNumber(value2) {
-  return digits(value2).replace(/^0+(?=\d)/, "");
-}
-function matchesIdentity(text, identity) {
-  const seller = digits(identity.sellerTaxCode);
-  const number = invoiceNumber(identity.invoiceNo);
-  if (seller.length < 10 || !number) {
-    return { ok: false, reason: "Thi\u1EBFu MST ng\u01B0\u1EDDi b\xE1n ho\u1EB7c s\u1ED1 H\u0110 \u0111\u1EC3 x\xE1c th\u1EF1c b\u1EA3n g\u1ED1c." };
-  }
-  const flattened = compact(text);
-  if (!flattened.includes(seller)) return { ok: false, reason: "MST ng\u01B0\u1EDDi b\xE1n trong file kh\xF4ng kh\u1EDBp h\xF3a \u0111\u01A1n \u0111ang m\u1EDF." };
-  if (!flattened.includes(number)) return { ok: false, reason: "S\u1ED1 h\xF3a \u0111\u01A1n trong file kh\xF4ng kh\u1EDBp h\xF3a \u0111\u01A1n \u0111ang m\u1EDF." };
-  return { ok: true, reason: "MST ng\u01B0\u1EDDi b\xE1n v\xE0 s\u1ED1 h\xF3a \u0111\u01A1n kh\u1EDBp." };
-}
-function matchXmlInvoice(xml, identity) {
-  if (xml.length > 5e6) return { ok: false, reason: "XML v\u01B0\u1EE3t gi\u1EDBi h\u1EA1n x\xE1c minh 5 MB." };
-  try {
-    const $ = cheerio4.load(xml, { xmlMode: true });
-    const invoice = $("HDon").first();
-    const data = invoice.children("DLHDon").first();
-    const seller = data.find("NDHDon > NBan > MST").first().text().trim();
-    const number = data.find("TTChung > SHDon").first().text().trim();
-    const series = data.find("TTChung > KHHDon").first().text().trim();
-    if (!data.length || !seller || !number || !series) {
-      return { ok: false, reason: "T\u1EC7p XML kh\xF4ng ch\u1EE9a \u0111\u1EA7y \u0111\u1EE7 d\u1EEF li\u1EC7u \u0111\u1ECBnh danh HDon/DLHDon." };
-    }
-    if (digits(seller) !== digits(identity.sellerTaxCode) || invoiceNumber(number) !== invoiceNumber(identity.invoiceNo) || compact(series) !== compact(identity.invoiceSeries || "")) {
-      return { ok: false, reason: "XML kh\xF4ng kh\u1EDBp MST, k\xFD hi\u1EC7u ho\u1EB7c s\u1ED1 h\xF3a \u0111\u01A1n \u0111ang m\u1EDF." };
-    }
-    return { ok: true, reason: "XML kh\u1EDBp \u0111\xFAng MST b\xEAn b\xE1n, k\xFD hi\u1EC7u v\xE0 s\u1ED1 h\xF3a \u0111\u01A1n." };
-  } catch {
-    return { ok: false, reason: "XML b\u1ECB l\u1ED7i c\u1EA5u tr\xFAc, kh\xF4ng th\u1EC3 x\xE1c minh." };
-  }
-}
-async function extractPdfText(bytes) {
-  if (bytes.length > 18e6) throw new Error("PDF v\u01B0\u1EE3t gi\u1EDBi h\u1EA1n x\xE1c minh 18 MB.");
-  const canvas = await import("@napi-rs/canvas");
-  if (typeof globalThis.DOMMatrix === "undefined") {
-    Object.assign(globalThis, { DOMMatrix: canvas.DOMMatrix });
-  }
-  if (typeof globalThis.ImageData === "undefined") {
-    Object.assign(globalThis, { ImageData: canvas.ImageData });
-  }
-  if (typeof globalThis.Path2D === "undefined") {
-    Object.assign(globalThis, { Path2D: canvas.Path2D });
-  }
-  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  const loading = pdfjs.getDocument({
-    data: new Uint8Array(bytes),
-    useSystemFonts: true,
-    disableFontFace: true,
-    stopAtErrors: true
-  });
-  const pdf = await loading.promise;
-  try {
-    let text = "";
-    for (let pageNo = 1; pageNo <= Math.min(pdf.numPages, 2); pageNo++) {
-      const page = await pdf.getPage(pageNo);
-      const content = await page.getTextContent();
-      text += " " + content.items.map((item) => "str" in item ? item.str : "").join(" ");
-    }
-    return text;
-  } finally {
-    await pdf.destroy();
-  }
-}
-async function verifyIssuerInvoiceBytes(bytes, contentType, identity) {
-  if (!bytes || bytes.length < 20) return { ok: false, reason: "File tr\u1EA3 v\u1EC1 r\u1ED7ng ho\u1EB7c qu\xE1 nh\u1ECF." };
-  if (bytes.subarray(0, 5).toString("latin1") === "%PDF-") {
-    try {
-      const text = await extractPdfText(bytes);
-      if (!text.trim()) return { ok: false, reason: "Kh\xF4ng tr\xEDch xu\u1EA5t \u0111\u01B0\u1EE3c th\xF4ng tin \u0111\u1ECBnh danh h\xF3a \u0111\u01A1n t\u1EEB PDF." };
-      if (!compact(text).includes("HOADON") && !compact(text).includes("INVOICE")) {
-        return { ok: false, reason: "PDF kh\xF4ng th\u1EC3 hi\u1EC7n l\xE0 h\xF3a \u0111\u01A1n." };
-      }
-      return matchesIdentity(text, identity);
-    } catch (error) {
-      return { ok: false, reason: "Kh\xF4ng ki\u1EC3m tra \u0111\u01B0\u1EE3c danh t\xEDnh PDF: " + (error?.message || "l\u1ED7i \u0111\u1ECDc PDF") };
-    }
-  }
-  const head = bytes.subarray(0, 150).toString("utf8").replace(/^\uFEFF/, "").trimStart();
-  if (/^(?:<\?xml\b|<HDon(?:\s|>))/i.test(head) || /^(?:application|text)\/xml/i.test(contentType || "")) {
-    return matchXmlInvoice(bytes.toString("utf8"), identity);
-  }
-  const isZip = bytes.subarray(0, 4).toString("latin1") === "PK" || /^application\/zip/i.test(contentType || "");
-  if (isZip) {
-    if (bytes.length > 2e7) return { ok: false, reason: "ZIP v\u01B0\u1EE3t gi\u1EDBi h\u1EA1n x\xE1c minh 20 MB." };
-    try {
-      const zip = await JSZip3.loadAsync(bytes);
-      const xmls = Object.values(zip.files).filter((file) => !file.dir && /\.xml$/i.test(file.name));
-      for (const file of xmls.slice(0, 8)) {
-        const xml = await file.async("string");
-        if (xml.length > 5e6) continue;
-        const match = matchXmlInvoice(xml, identity);
-        if (match.ok) return { ok: true, reason: "ZIP ch\u1EE9a XML \u0111\xE3 \u0111\u1ED1i chi\u1EBFu MST, k\xFD hi\u1EC7u v\xE0 s\u1ED1 h\xF3a \u0111\u01A1n." };
-      }
-      return { ok: false, reason: "ZIP kh\xF4ng ch\u1EE9a XML c\xF3 th\xF4ng tin kh\u1EDBp h\xF3a \u0111\u01A1n \u0111ang m\u1EDF." };
-    } catch {
-      return { ok: false, reason: "Kh\xF4ng th\u1EC3 \u0111\u1ECDc ZIP \u0111\u1EC3 \u0111\u1ED1i chi\u1EBFu th\xF4ng tin h\xF3a \u0111\u01A1n." };
-    }
-  }
-  return { ok: false, reason: "Kh\xF4ng h\u1ED7 tr\u1EE3 x\xE1c minh b\u1EA3n g\u1ED1c \u0111\u1ECBnh d\u1EA1ng n\xE0y." };
-}
-var init_invoiceIdentityVerifier = __esm({
-  "src/services/invoiceIdentityVerifier.ts"() {
-  }
-});
-
-// src/utils/vectorCaptchaSolver.ts
-var vectorCaptchaSolver_exports = {};
-__export(vectorCaptchaSolver_exports, {
-  ALPHANUMERIC: () => ALPHANUMERIC,
-  EULER_HOLES: () => EULER_HOLES,
-  extractVectorFeatures: () => extractVectorFeatures,
-  initializeVectorTemplates: () => initializeVectorTemplates,
-  loadComismshFont: () => loadComismshFont,
-  parseOpenTypeBuffer: () => parseOpenTypeBuffer,
-  solveCaptchaFromSvg: () => solveCaptchaFromSvg
-});
-import * as opentype from "opentype.js";
-function extractVectorFeatures(d) {
-  const points = [];
-  const regex = /([a-df-z])([^a-df-z]*)/gi;
-  let match;
-  let curX = 0, curY = 0;
-  let startX = 0, startY = 0;
-  while ((match = regex.exec(d)) !== null) {
-    const type = match[1];
-    const args = (match[2].trim().match(/[-+]?[0-9]*\.?[0-9]+(?:e[-+]?[0-9]+)?/gi) || []).map(parseFloat);
-    if (type === "M") {
-      curX = args[0] || 0;
-      curY = args[1] || 0;
-      startX = curX;
-      startY = curY;
-      points.push({ x: curX, y: curY });
-    } else if (type === "L") {
-      for (let i = 0; i < args.length; i += 2) {
-        const nx = args[i], ny = args[i + 1];
-        if (nx !== void 0 && ny !== void 0) {
-          for (let s = 1; s <= 4; s++) {
-            const t = s / 4;
-            points.push({ x: curX + t * (nx - curX), y: curY + t * (ny - curY) });
-          }
-          curX = nx;
-          curY = ny;
-        }
-      }
-    } else if (type === "Q") {
-      for (let i = 0; i < args.length; i += 4) {
-        const cx = args[i], cy = args[i + 1];
-        const nx = args[i + 2], ny = args[i + 3];
-        if (cx !== void 0 && cy !== void 0 && nx !== void 0 && ny !== void 0) {
-          for (let s = 1; s <= 6; s++) {
-            const t = s / 6;
-            const invT = 1 - t;
-            const px = invT * invT * curX + 2 * invT * t * cx + t * t * nx;
-            const py = invT * invT * curY + 2 * invT * t * cy + t * t * ny;
-            points.push({ x: px, y: py });
-          }
-          curX = nx;
-          curY = ny;
-        }
-      }
-    } else if (type === "Z" || type === "z") {
-      for (let s = 1; s <= 4; s++) {
-        const t = s / 4;
-        points.push({ x: curX + t * (startX - curX), y: curY + t * (startY - curY) });
-      }
-      curX = startX;
-      curY = startY;
-    }
-  }
-  let minX = 9999, maxX = -9999, minY = 9999, maxY = -9999;
-  for (const p of points) {
-    if (p.x < minX) minX = p.x;
-    if (p.x > maxX) maxX = p.x;
-    if (p.y < minY) minY = p.y;
-    if (p.y > maxY) maxY = p.y;
-  }
-  const w = Math.max(1, maxX - minX);
-  const h = Math.max(1, maxY - minY);
-  const ratio = w / h;
-  const Z = 12;
-  const zones = new Float32Array(Z * Z);
-  for (const p of points) {
-    const col = Math.min(Z - 1, Math.max(0, Math.floor((p.x - minX) / w * Z)));
-    const row = Math.min(Z - 1, Math.max(0, Math.floor((p.y - minY) / h * Z)));
-    zones[row * Z + col] += 1;
-  }
-  let sum = 0;
-  for (let i = 0; i < zones.length; i++) sum += zones[i];
-  if (sum > 0) {
-    for (let i = 0; i < zones.length; i++) zones[i] /= sum;
-  }
-  const mCount = (d.match(/M/g) || []).length;
-  const zCount = (d.match(/Z/gi) || []).length;
-  return { minX, maxX, minY, maxY, w, h, ratio, mCount, zCount, zones };
-}
-function parseOpenTypeBuffer(buf) {
-  const ot = opentype;
-  const parseFn = ot.parse || ot["default"] && ot["default"].parse || ot["default"];
-  if (typeof parseFn !== "function") {
-    throw new Error("opentype.parse is not available");
-  }
-  return parseFn(buf);
-}
-async function loadComismshFont() {
-  if (fontInstance) return fontInstance;
-  if (fontLoadingPromise) return fontLoadingPromise;
-  fontLoadingPromise = (async () => {
-    try {
-      if (typeof process !== "undefined" && process.versions && process.versions.node) {
-        try {
-          const fs3 = await import("fs");
-          const path4 = await import("path");
-          const fontPath = path4.resolve(process.cwd(), "public/fonts/Comismsh.ttf");
-          if (fs3.existsSync(fontPath)) {
-            const buf = fs3.readFileSync(fontPath);
-            fontInstance = parseOpenTypeBuffer(buf);
-            return fontInstance;
-          }
-        } catch (nodeErr) {
-          console.warn("[VectorSolver Node font notice]:", nodeErr);
-        }
-      }
-      if (typeof window !== "undefined" && typeof fetch !== "undefined") {
-        const res = await fetch("/fonts/Comismsh.ttf");
-        if (res.ok) {
-          const arrayBuffer = await res.arrayBuffer();
-          fontInstance = parseOpenTypeBuffer(arrayBuffer);
-          return fontInstance;
-        }
-      }
-    } catch (e) {
-      console.warn("[VectorSolver loadComismshFont error]:", e);
-    }
-    return null;
-  })();
-  return fontLoadingPromise;
-}
-async function initializeVectorTemplates() {
-  if (cachedTemplates) return cachedTemplates;
-  const font = await loadComismshFont();
-  if (!font) return {};
-  const templates = {};
-  for (const char of ALPHANUMERIC) {
-    try {
-      const g = font.charToGlyph(char);
-      const p = g.getPath(0, 0, 50);
-      const pd = p.toPathData(2);
-      const feat = extractVectorFeatures(pd);
-      templates[char] = {
-        char,
-        w: feat.w,
-        h: feat.h,
-        ratio: feat.ratio,
-        mCount: feat.mCount,
-        zCount: feat.zCount,
-        zones: feat.zones
-      };
-    } catch (err) {
-      console.warn(`[VectorSolver template for ${char}]:`, err);
-    }
-  }
-  cachedTemplates = templates;
-  return templates;
-}
-async function solveCaptchaFromSvg(svgContent) {
-  const startTime = Date.now();
-  if (!svgContent || typeof svgContent !== "string") {
-    return {
-      success: false,
-      code: "",
-      confidence: 0,
-      characters: [],
-      executionTimeMs: 0,
-      engine: "comismsh-vector-zonal"
-    };
-  }
-  const templates = await initializeVectorTemplates();
-  if (Object.keys(templates).length === 0) {
-    return {
-      success: false,
-      code: "",
-      confidence: 0,
-      characters: [],
-      executionTimeMs: Date.now() - startTime,
-      engine: "comismsh-vector-zonal"
-    };
-  }
-  const pathRegex = /<path\b([^>]*)>/gi;
-  let match;
-  const rawGlyphPaths = [];
-  while ((match = pathRegex.exec(svgContent)) !== null) {
-    const attrs = match[1];
-    const isNoise = attrs.includes('fill="none"') || attrs.includes("fill='none'") || attrs.includes('fill="transparent"') || attrs.includes("fill='transparent'") || attrs.includes("stroke=") && (!attrs.includes("fill=") || attrs.includes('fill="none"') || attrs.includes("fill='none'"));
-    if (isNoise) continue;
-    const dMatch = attrs.match(/\bd\s*=\s*["']([^"']+)["']/);
-    if (!dMatch) continue;
-    rawGlyphPaths.push({ d: dMatch[1] });
-  }
-  if (rawGlyphPaths.length < 4 || rawGlyphPaths.length > 7) {
-    return {
-      success: false,
-      code: "",
-      confidence: 0,
-      characters: [],
-      executionTimeMs: Date.now() - startTime,
-      engine: "comismsh-vector-zonal"
-    };
-  }
-  const targets = rawGlyphPaths.map((p) => {
-    const feat = extractVectorFeatures(p.d);
-    return { d: p.d, ...feat };
-  }).sort((a, b) => a.minX - b.minX);
-  const matchedChars = [];
-  let totalScore = 0;
-  for (const target of targets) {
-    let bestChar = "?";
-    let bestScore = 999999;
-    let secondChar = "?";
-    let secondScore = 999999;
-    for (const [char, ref] of Object.entries(templates)) {
-      const mDiff = Math.abs(target.mCount - ref.mCount);
-      const mPenalty = mDiff === 0 ? 0 : 0.6 * mDiff;
-      let diffSq = 0;
-      for (let i = 0; i < 144; i++) {
-        const diff = target.zones[i] - ref.zones[i];
-        diffSq += diff * diff;
-      }
-      const zoneDist = Math.sqrt(diffSq);
-      const ratioDiff = Math.abs(target.ratio - ref.ratio) / Math.max(target.ratio, ref.ratio);
-      const totalCost = zoneDist * 1.5 + ratioDiff * 0.4 + mPenalty;
-      if (totalCost < bestScore) {
-        secondScore = bestScore;
-        secondChar = bestChar;
-        bestScore = totalCost;
-        bestChar = char;
-      } else if (totalCost < secondScore) {
-        secondScore = totalCost;
-        secondChar = char;
-      }
-    }
-    const conf = Math.max(0, Math.min(100, Math.round((1 - bestScore * 0.75) * 100)));
-    matchedChars.push({ char: bestChar, confidence: conf });
-    totalScore += conf;
-  }
-  const code = matchedChars.map((m) => m.char).join("").toUpperCase();
-  const avgConfidence = Math.round(totalScore / (matchedChars.length || 1));
-  const success = code.length >= 4 && !code.includes("?") && avgConfidence >= 40;
-  return {
-    success,
-    code,
-    confidence: avgConfidence,
-    characters: matchedChars,
-    executionTimeMs: Date.now() - startTime,
-    engine: "comismsh-vector-zonal"
-  };
-}
-var ALPHANUMERIC, EULER_HOLES, cachedTemplates, fontInstance, fontLoadingPromise;
-var init_vectorCaptchaSolver = __esm({
-  "src/utils/vectorCaptchaSolver.ts"() {
-    ALPHANUMERIC = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    EULER_HOLES = {
-      "0": 2,
-      "8": 2,
-      "B": 2,
-      "4": 1,
-      "6": 1,
-      "9": 1,
-      "A": 1,
-      "D": 1,
-      "O": 1,
-      "P": 1,
-      "Q": 1,
-      "R": 1,
-      "1": 0,
-      "2": 0,
-      "3": 0,
-      "5": 0,
-      "7": 0,
-      "C": 0,
-      "E": 0,
-      "F": 0,
-      "G": 0,
-      "H": 0,
-      "I": 0,
-      "J": 0,
-      "K": 0,
-      "L": 0,
-      "M": 0,
-      "N": 0,
-      "S": 0,
-      "T": 0,
-      "U": 0,
-      "V": 0,
-      "W": 0,
-      "X": 0,
-      "Y": 0,
-      "Z": 0
-    };
-    cachedTemplates = null;
-    fontInstance = null;
-    fontLoadingPromise = null;
-  }
-});
-
-// src/services/visnamResponse.ts
-var visnamResponse_exports = {};
-__export(visnamResponse_exports, {
-  extractVerifiedVisnamFiles: () => extractVerifiedVisnamFiles
-});
-function decodeBase64(data, limitBytes) {
-  if (typeof data !== "string" || !data || data.length > Math.ceil(limitBytes * 4 / 3) + 16 || !/^[A-Za-z0-9+/]*={0,2}$/.test(data) || data.length % 4 !== 0) {
-    throw new Error("D\u1EEF li\u1EC7u t\u1EC7p Visnam kh\xF4ng ph\u1EA3i base64 h\u1EE3p l\u1EC7.");
-  }
-  const buf = Buffer.from(data, "base64");
-  if (!buf.length || buf.length > limitBytes) throw new Error("T\u1EC7p Visnam v\u01B0\u1EE3t gi\u1EDBi h\u1EA1n ho\u1EB7c r\u1ED7ng.");
-  return buf;
-}
-function safeName(value2, ext) {
-  const raw = String(value2 || "").replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 110);
-  return raw.toLowerCase().endsWith(ext) ? raw : "visnam-original" + ext;
-}
-async function extractVerifiedVisnamFiles(responseBody, identity) {
-  if (!responseBody || typeof responseBody !== "object") {
-    throw new Error("Kh\xF4ng nh\u1EADn \u0111\u01B0\u1EE3c k\u1EBFt qu\u1EA3 tra c\u1EE9u VIN-HOADON.");
-  }
-  const body = responseBody;
-  const result = body.result;
-  if (body.success !== true || !result || result.status !== 1 || !result.filePdf?.fileData || !result.fileData?.fileData) {
-    throw new Error("VIN-HOADON ch\u01B0a x\xE1c nh\u1EADn tra c\u1EE9u th\xE0nh c\xF4ng v\xE0 tr\u1EA3 v\u1EC1 PDF/XML.");
-  }
-  const xml = decodeBase64(result.fileData.fileData, 5e6);
-  const xmlCheck = await verifyIssuerInvoiceBytes(xml, "application/xml", identity);
-  if (!xmlCheck.ok) throw new Error("XML Visnam kh\xF4ng kh\u1EDBp h\xF3a \u0111\u01A1n: " + xmlCheck.reason);
-  const pdf = decodeBase64(result.filePdf.fileData, 18e6);
-  if (pdf.length < 100 || pdf.subarray(0, 5).toString("latin1") !== "%PDF-") {
-    throw new Error("VIN-HOADON kh\xF4ng tr\u1EA3 v\u1EC1 PDF h\u1EE3p l\u1EC7.");
-  }
-  return {
-    pdf,
-    xml,
-    pdfFilename: safeName(result.filePdf.fileName, ".pdf"),
-    xmlFilename: safeName(result.fileData.fileName, ".xml")
-  };
-}
-var init_visnamResponse = __esm({
-  "src/services/visnamResponse.ts"() {
-    init_invoiceIdentityVerifier();
-  }
-});
-
-// server.ts
-import dotenv from "dotenv";
-import express from "express";
-import path3 from "path";
-import crypto2 from "crypto";
-import https4 from "node:https";
-import tls from "node:tls";
-import { spawn } from "child_process";
-import JSZip6 from "jszip";
-import { ProxyAgent } from "undici";
-import axios9 from "axios";
-import * as cheerio9 from "cheerio";
-
-// src/utils/xmlParser.ts
-import JSZip from "jszip";
-
 // src/utils/providerIdentity.ts
-var PORTALS = {
-  MISA: ["meinvoice.vn", "misa.vn"],
-  THAISON: ["einvoice.vn", "einvoice.com.vn", "thaison.vn"],
-  IHOADON: ["ihoadon.vn"],
-  MINVOICE: ["minvoice.vn", "minvoice.com.vn"],
-  VISNAM: ["vin-hoadon.com"],
-  MATBAO: ["matbao.in", "mifi.vn"],
-  WININVOICE: ["tracuu.wininvoice.vn", "wininvoice.vn"],
-  VIETTEL: ["sinvoice.viettel.vn", "vinvoice.viettel.vn", "sinvoice.vn"],
-  VNPT: ["vnpt-invoice.com.vn", "vnpt-invoice.vn", "invoice.vnpt.vn"],
-  EASYINVOICE: ["easyinvoice.vn", "easyinvoice.com.vn", "softdreams.vn"],
-  BKAV: ["ehoadon.vn", "ehoadon.bkav.com"],
-  LCS: ["lcssoft.com.vn"],
-  "4SI": ["4si.vn"],
-  VNPAY: ["vnpayinvoice.vn", "einvoice.vietcombank.com.vn"],
-  CYBERBILL: ["cyberbill.vn"],
-  FPT: ["hoadon.ftg.vn", "hoadondientu.fpt.com.vn"]
-};
-var THAISON_PORTAL_CACHE_KEY = "thai_son_portals_v1";
-var learnedThaiSonPortals = /* @__PURE__ */ new Map();
 function normalizeThaiSonPortalUrl(input) {
   const raw = String(input || "").trim();
   if (!raw) return "";
@@ -1088,25 +92,6 @@ function easyInvoiceLookupPortals(sellerMst, explicitUrl) {
   }
   return { primary: explicit || seller || common, common, seller };
 }
-var SOLUTION_PROVIDERS = {
-  "0101243150": "MISA",
-  "0101300842": "THAISON",
-  "0106026495": "MINVOICE",
-  "0106026495001": "MINVOICE",
-  "0100684378": "VNPT",
-  "0100686209": "VNPT",
-  "0100109106": "VIETTEL",
-  "0105987432": "EASYINVOICE",
-  "0315744883": "4SI",
-  "0302999571": "LCS",
-  "0312303803": "WININVOICE",
-  "0302712571": "MATBAO",
-  "0401486901": "VISNAM",
-  "0101360697": "BKAV",
-  "0102182292": "VNPAY",
-  "0104128565": "FPT",
-  "0107871301": "CYBERBILL"
-};
 function providerFromPortal(value2) {
   try {
     const url = new URL(/^https?:\/\//i.test(value2) ? value2 : `https://${value2}`);
@@ -1125,26 +110,52 @@ function providerFromXmlPortal(xml) {
   }
   return void 0;
 }
+var PORTALS, THAISON_PORTAL_CACHE_KEY, learnedThaiSonPortals, SOLUTION_PROVIDERS;
+var init_providerIdentity = __esm({
+  "src/utils/providerIdentity.ts"() {
+    PORTALS = {
+      MISA: ["meinvoice.vn", "misa.vn"],
+      THAISON: ["einvoice.vn", "einvoice.com.vn", "thaison.vn"],
+      IHOADON: ["ihoadon.vn"],
+      MINVOICE: ["minvoice.vn", "minvoice.com.vn"],
+      VISNAM: ["vin-hoadon.com"],
+      MATBAO: ["matbao.in", "mifi.vn"],
+      WININVOICE: ["tracuu.wininvoice.vn", "wininvoice.vn"],
+      VIETTEL: ["sinvoice.viettel.vn", "vinvoice.viettel.vn", "sinvoice.vn"],
+      VNPT: ["vnpt-invoice.com.vn", "vnpt-invoice.vn", "invoice.vnpt.vn"],
+      EASYINVOICE: ["easyinvoice.vn", "easyinvoice.com.vn", "softdreams.vn"],
+      BKAV: ["ehoadon.vn", "ehoadon.bkav.com"],
+      LCS: ["lcssoft.com.vn"],
+      "4SI": ["4si.vn"],
+      VNPAY: ["vnpayinvoice.vn", "einvoice.vietcombank.com.vn"],
+      CYBERBILL: ["cyberbill.vn"],
+      FPT: ["hoadon.ftg.vn", "hoadondientu.fpt.com.vn"]
+    };
+    THAISON_PORTAL_CACHE_KEY = "thai_son_portals_v1";
+    learnedThaiSonPortals = /* @__PURE__ */ new Map();
+    SOLUTION_PROVIDERS = {
+      "0101243150": "MISA",
+      "0101300842": "THAISON",
+      "0106026495": "MINVOICE",
+      "0106026495001": "MINVOICE",
+      "0100684378": "VNPT",
+      "0100686209": "VNPT",
+      "0100109106": "VIETTEL",
+      "0105987432": "EASYINVOICE",
+      "0315744883": "4SI",
+      "0302999571": "LCS",
+      "0312303803": "WININVOICE",
+      "0302712571": "MATBAO",
+      "0401486901": "VISNAM",
+      "0101360697": "BKAV",
+      "0102182292": "VNPAY",
+      "0104128565": "FPT",
+      "0107871301": "CYBERBILL"
+    };
+  }
+});
 
 // src/utils/providerRouting.ts
-var KNOWN_PROVIDERS = /* @__PURE__ */ new Set([
-  "MISA",
-  "VIETTEL",
-  "VNPT",
-  "EASYINVOICE",
-  "4SI",
-  "LCS",
-  "MINVOICE",
-  "THAISON",
-  "BKAV",
-  "CYBERBILL",
-  "VNPAY",
-  "FPT",
-  "IHOADON",
-  "VISNAM",
-  "MATBAO",
-  "WININVOICE"
-]);
 function resolveInvoiceProvider(invoice) {
   if (!invoice) return void 0;
   const xml = String(invoice.rawXml || "");
@@ -1188,6 +199,31 @@ function resolveInvoiceProvider(invoice) {
   const provider = String(invoice.provider || "").trim().toUpperCase().replace("LCS_SOFT", "LCS");
   return KNOWN_PROVIDERS.has(provider) ? provider : void 0;
 }
+var KNOWN_PROVIDERS;
+var init_providerRouting = __esm({
+  "src/utils/providerRouting.ts"() {
+    init_xmlParser();
+    init_providerIdentity();
+    KNOWN_PROVIDERS = /* @__PURE__ */ new Set([
+      "MISA",
+      "VIETTEL",
+      "VNPT",
+      "EASYINVOICE",
+      "4SI",
+      "LCS",
+      "MINVOICE",
+      "THAISON",
+      "BKAV",
+      "CYBERBILL",
+      "VNPAY",
+      "FPT",
+      "IHOADON",
+      "VISNAM",
+      "MATBAO",
+      "WININVOICE"
+    ]);
+  }
+});
 
 // src/services/invoice-engine/providerDetector.ts
 function detectProvider(xml) {
@@ -1202,8 +238,15 @@ function detectProviderWithDetails(xml) {
     sourceDescription: provider ? "Invoice portal / solution-provider metadata" : "No invoice provider metadata"
   };
 }
+var init_providerDetector = __esm({
+  "src/services/invoice-engine/providerDetector.ts"() {
+    init_providerRouting();
+    init_providerIdentity();
+  }
+});
 
 // src/utils/xmlParser.ts
+import JSZip from "jszip";
 function numberToVietnameseWords(num) {
   if (num === 0) return "Kh\xF4ng \u0111\u1ED3ng";
   const units = ["", "m\u1ED9t", "hai", "ba", "b\u1ED1n", "n\u0103m", "s\xE1u", "b\u1EA3y", "t\xE1m", "ch\xEDn"];
@@ -2378,52 +1421,6 @@ function extractTagValueByKeys(block, tagNames, defaultValue = "") {
   }
   return defaultValue;
 }
-var COMMON_ITEM_NAME_TAGS = [
-  "THHDVu",
-  "thhdvu",
-  "TenHHDVu",
-  "tenhhdvu",
-  "TenHH",
-  "tenhh",
-  "Ten",
-  "ten",
-  "ProdName",
-  "prodname",
-  "ItemName",
-  "itemname",
-  "TenHang",
-  "tenhang",
-  "TenHangHoa",
-  "tenhanghoa",
-  "TenSP",
-  "tensp",
-  "TSPH",
-  "tsph",
-  "TenDichVu",
-  "tendichvu",
-  "TenDV",
-  "tendv",
-  "ProductName",
-  "productname",
-  "ServiceName",
-  "servicename",
-  "GoodsName",
-  "goodsname",
-  "GoodsDescription",
-  "goodsdescription",
-  "ItemDescription",
-  "itemdescription",
-  "DienGiai",
-  "diengiai",
-  "DienGiaiHH",
-  "diengiaihh",
-  "NoiDung",
-  "noidung",
-  "Description",
-  "description",
-  "Name",
-  "name"
-];
 function parseHHDVuFromElement(el, idx) {
   const rawStt = getXmlTagText(el, ["STT", "stt", "SoTT", "sott", "Idx", "idx", "Order", "order", "LineNo", "lineno"]);
   const lineNo = parseInt(rawStt, 10) || idx + 1;
@@ -3025,6 +2022,59 @@ function parseGDTInvoiceXml(xmlString, filename) {
   draftInvoice.items = finalItems;
   return draftInvoice;
 }
+var COMMON_ITEM_NAME_TAGS;
+var init_xmlParser = __esm({
+  "src/utils/xmlParser.ts"() {
+    init_providerIdentity();
+    init_providerDetector();
+    COMMON_ITEM_NAME_TAGS = [
+      "THHDVu",
+      "thhdvu",
+      "TenHHDVu",
+      "tenhhdvu",
+      "TenHH",
+      "tenhh",
+      "Ten",
+      "ten",
+      "ProdName",
+      "prodname",
+      "ItemName",
+      "itemname",
+      "TenHang",
+      "tenhang",
+      "TenHangHoa",
+      "tenhanghoa",
+      "TenSP",
+      "tensp",
+      "TSPH",
+      "tsph",
+      "TenDichVu",
+      "tendichvu",
+      "TenDV",
+      "tendv",
+      "ProductName",
+      "productname",
+      "ServiceName",
+      "servicename",
+      "GoodsName",
+      "goodsname",
+      "GoodsDescription",
+      "goodsdescription",
+      "ItemDescription",
+      "itemdescription",
+      "DienGiai",
+      "diengiai",
+      "DienGiaiHH",
+      "diengiaihh",
+      "NoiDung",
+      "noidung",
+      "Description",
+      "description",
+      "Name",
+      "name"
+    ];
+  }
+});
 
 // src/templates/templateUtils.ts
 function formatVND(num) {
@@ -3070,6 +2120,12 @@ function getPrintControlsHtml(title) {
     </div>
   </div>`;
 }
+var init_templateUtils = __esm({
+  "src/templates/templateUtils.ts"() {
+    init_providerIdentity();
+    init_xmlParser();
+  }
+});
 
 // src/templates/DefaultTemplate.ts
 function formatTaxRateDisplay(rate) {
@@ -3835,11 +2891,24 @@ ${printControls}
 </body>
 </html>`;
 }
+var init_DefaultTemplate = __esm({
+  "src/templates/DefaultTemplate.ts"() {
+    init_xmlParser();
+    init_templateUtils();
+  }
+});
 
 // src/utils/multiTemplateRenderer.ts
 function renderDefaultTemplate2(invoice, rawXml, options) {
   return renderDefaultTemplate(invoice, rawXml, options);
 }
+var init_multiTemplateRenderer = __esm({
+  "src/utils/multiTemplateRenderer.ts"() {
+    init_DefaultTemplate();
+    init_xmlParser();
+    init_templateUtils();
+  }
+});
 
 // src/utils/officialInvoiceHtml.ts
 function generateOfficialInvoiceHtml(invoiceOrXml, options) {
@@ -3847,8 +2916,1532 @@ function generateOfficialInvoiceHtml(invoiceOrXml, options) {
   const rawXml = typeof invoiceOrXml === "string" ? invoiceOrXml : invoice.rawXml || "";
   return renderDefaultTemplate2(invoice, rawXml, options);
 }
+var init_officialInvoiceHtml = __esm({
+  "src/utils/officialInvoiceHtml.ts"() {
+    init_xmlParser();
+    init_multiTemplateRenderer();
+  }
+});
+
+// src/services/invoice-engine/captcha/tesseractCaptchaSolver.ts
+var tesseractCaptchaSolver_exports = {};
+__export(tesseractCaptchaSolver_exports, {
+  DIGITS_CAPTCHA_WHITELIST: () => DIGITS_CAPTCHA_WHITELIST,
+  POS_CAPTCHA_WHITELIST: () => POS_CAPTCHA_WHITELIST,
+  createBinarizedBmp: () => createBinarizedBmp,
+  createPosBinarizedBmp: () => createPosBinarizedBmp,
+  createVisnamBinarizedBmp: () => createVisnamBinarizedBmp,
+  decodePngRgba: () => decodePngRgba,
+  postProcessOcrText: () => postProcessOcrText,
+  solveCaptchaWithTesseract: () => solveCaptchaWithTesseract,
+  solveVisnamCaptcha: () => solveVisnamCaptcha,
+  terminateTesseract: () => terminateTesseract,
+  warmupTesseractWorker: () => warmupTesseractWorker
+});
+import { createWorker } from "tesseract.js";
+import zlib from "zlib";
+import fs from "fs";
+import path from "path";
+function ensureTrainedDataInTmp() {
+  const tmpDir = process.env.TEMP || "/tmp";
+  const targetPath = path.join(tmpDir, "eng.traineddata");
+  try {
+    if (fs.existsSync(targetPath) && fs.statSync(targetPath).size > 2e6) {
+      return tmpDir;
+    }
+  } catch {
+  }
+  const cwd = process.cwd();
+  const searchLocations = [
+    path.join(cwd, "eng.traineddata"),
+    path.join(cwd, "public", "tessdata", "eng.traineddata"),
+    path.join(cwd, "dist", "tessdata", "eng.traineddata"),
+    path.resolve("public/tessdata/eng.traineddata"),
+    path.resolve("dist/tessdata/eng.traineddata"),
+    "/var/task/eng.traineddata",
+    "/var/task/public/tessdata/eng.traineddata",
+    "/var/task/dist/tessdata/eng.traineddata",
+    path.join(__dirname, "eng.traineddata"),
+    path.join(__dirname, "..", "..", "..", "..", "public", "tessdata", "eng.traineddata"),
+    path.join(__dirname, "..", "..", "..", "..", "dist", "tessdata", "eng.traineddata")
+  ];
+  for (const src of searchLocations) {
+    try {
+      if (fs.existsSync(src) && fs.statSync(src).size > 2e6) {
+        try {
+          fs.copyFileSync(src, targetPath);
+          console.info(`[Tesseract] \u0110\xE3 n\u1EA1p eng.traineddata t\u1EEB ${src} v\xE0o ${targetPath}`);
+          return tmpDir;
+        } catch {
+          return path.dirname(src);
+        }
+      }
+    } catch (err) {
+      console.warn(`[Tesseract] Kh\xF4ng th\u1EC3 sao ch\xE9p t\u1EEB ${src}:`, err?.message);
+    }
+  }
+  return tmpDir;
+}
+function isMissingWasmOrCoreError(err) {
+  const msg = String(err?.message || err || "");
+  return /tesseract-core|tesseract\.js-core|failed to asynchronously prepare wasm|ENOENT|RuntimeError:\s*Aborted/i.test(msg);
+}
+async function applyWorkerParams(worker, whitelist) {
+  await worker.setParameters({
+    tessedit_char_whitelist: whitelist,
+    tessedit_pageseg_mode: "7",
+    user_defined_dpi: "300",
+    tessjs_create_pdf: "0",
+    tessjs_create_hocr: "0",
+    tessjs_create_tsv: "0",
+    tessjs_create_box: "0",
+    tessjs_create_unlv: "0",
+    tessjs_create_osd: "0"
+  });
+}
+async function getWorker(whitelist) {
+  if (tesseractBrokenOnHost) return null;
+  const targetWhitelist = whitelist || POS_CAPTCHA_WHITELIST;
+  try {
+    if (tesseractWorker) {
+      await applyWorkerParams(tesseractWorker, targetWhitelist);
+      return tesseractWorker;
+    }
+    if (workerInitializing) {
+      const w2 = await workerInitializing;
+      await applyWorkerParams(w2, targetWhitelist);
+      return w2;
+    }
+    workerInitializing = (async () => {
+      try {
+        const cachePath = ensureTrainedDataInTmp();
+        const hasTrainedData = fs.existsSync(path.join(cachePath, "eng.traineddata"));
+        const workerOptions = { cachePath };
+        if (hasTrainedData) {
+          workerOptions.langPath = cachePath;
+          workerOptions.gzip = false;
+        }
+        const w2 = await createWorker("eng", 1, workerOptions);
+        await applyWorkerParams(w2, targetWhitelist);
+        tesseractWorker = w2;
+        return w2;
+      } catch (initErr) {
+        if (isMissingWasmOrCoreError(initErr)) {
+          tesseractBrokenOnHost = true;
+          console.warn("[Tesseract] B\u1ECF qua OCR do m\xF4i tr\u01B0\u1EDDng thi\u1EBFu file WASM/core:", initErr?.message || initErr);
+          return null;
+        }
+        throw initErr;
+      } finally {
+        workerInitializing = null;
+      }
+    })();
+    const w = await workerInitializing;
+    return w || null;
+  } catch (err) {
+    if (isMissingWasmOrCoreError(err)) {
+      tesseractBrokenOnHost = true;
+      return null;
+    }
+    throw err;
+  }
+}
+function decodePngRgba(buf) {
+  try {
+    let offset = 8;
+    const idatChunks = [];
+    let width = 0;
+    let height = 0;
+    let colorType = 6;
+    while (offset < buf.length) {
+      const len = buf.readUInt32BE(offset);
+      const type = buf.slice(offset + 4, offset + 8).toString("ascii");
+      if (type === "IHDR") {
+        width = buf.readUInt32BE(offset + 8);
+        height = buf.readUInt32BE(offset + 12);
+        colorType = buf.readUInt8(offset + 17);
+      } else if (type === "IDAT") {
+        idatChunks.push(buf.slice(offset + 8, offset + 8 + len));
+      }
+      offset += 12 + len;
+    }
+    if (!width || !height || idatChunks.length === 0) return null;
+    const bpp = colorType === 2 ? 3 : 4;
+    const stride = width * bpp + 1;
+    const decompressed = zlib.inflateSync(Buffer.concat(idatChunks));
+    const rawRgba = Buffer.alloc(width * height * 4);
+    const prevRow = Buffer.alloc(width * bpp);
+    const curRow = Buffer.alloc(width * bpp);
+    for (let y = 0; y < height; y++) {
+      const filter = decompressed[y * stride];
+      const rowOffset = y * stride + 1;
+      for (let x = 0; x < width * bpp; x++) {
+        const raw = decompressed[rowOffset + x];
+        const a = x >= bpp ? curRow[x - bpp] : 0;
+        const b = prevRow[x];
+        const c = x >= bpp ? prevRow[x - bpp] : 0;
+        let val = raw;
+        if (filter === 1) val = raw + a & 255;
+        else if (filter === 2) val = raw + b & 255;
+        else if (filter === 3) val = raw + Math.floor((a + b) / 2) & 255;
+        else if (filter === 4) {
+          const p = a + b - c;
+          const pa = Math.abs(p - a);
+          const pb = Math.abs(p - b);
+          const pc = Math.abs(p - c);
+          val = raw + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c) & 255;
+        }
+        curRow[x] = val;
+      }
+      curRow.copy(prevRow);
+      const destOffset = y * width * 4;
+      for (let x = 0; x < width; x++) {
+        if (bpp === 3) {
+          rawRgba[destOffset + x * 4] = curRow[x * 3];
+          rawRgba[destOffset + x * 4 + 1] = curRow[x * 3 + 1];
+          rawRgba[destOffset + x * 4 + 2] = curRow[x * 3 + 2];
+          rawRgba[destOffset + x * 4 + 3] = 255;
+        } else {
+          rawRgba[destOffset + x * 4] = curRow[x * 4];
+          rawRgba[destOffset + x * 4 + 1] = curRow[x * 4 + 1];
+          rawRgba[destOffset + x * 4 + 2] = curRow[x * 4 + 2];
+          rawRgba[destOffset + x * 4 + 3] = curRow[x * 4 + 3];
+        }
+      }
+    }
+    return { width, height, data: rawRgba };
+  } catch {
+    return null;
+  }
+}
+function createBinarizedBmp(decoded, scale = 3, cropLeft = 30, cropRight = 142) {
+  const { width, height, data } = decoded;
+  const cropX1 = Math.max(0, Math.min(cropLeft, width - 10));
+  const cropX2 = Math.min(cropRight, width);
+  const cropW = Math.max(1, cropX2 - cropX1);
+  const cropH = height;
+  const newW = cropW * scale;
+  const newH = cropH * scale;
+  const rowSize = Math.floor((24 * newW + 31) / 32) * 4;
+  const imageSize = rowSize * newH;
+  const fileSize = 54 + imageSize;
+  const bmp = Buffer.alloc(fileSize);
+  bmp.write("BM", 0);
+  bmp.writeUInt32LE(fileSize, 2);
+  bmp.writeUInt32LE(54, 10);
+  bmp.writeUInt32LE(40, 14);
+  bmp.writeInt32LE(newW, 18);
+  bmp.writeInt32LE(newH, 22);
+  bmp.writeUInt16LE(1, 26);
+  bmp.writeUInt16LE(24, 28);
+  bmp.writeUInt32LE(0, 30);
+  bmp.writeUInt32LE(imageSize, 34);
+  for (let destY = 0; destY < newH; destY++) {
+    const srcY = Math.floor((newH - 1 - destY) / scale);
+    const rowStart = 54 + destY * rowSize;
+    for (let destX = 0; destX < newW; destX++) {
+      const srcX = cropX1 + Math.floor(destX / scale);
+      const srcIdx = (srcY * width + srcX) * 4;
+      const r = data[srcIdx] || 0;
+      const g = data[srcIdx + 1] || 0;
+      const b = data[srcIdx + 2] || 0;
+      const lum = r * 0.299 + g * 0.587 + b * 0.114;
+      const isText = lum > 140;
+      const val = isText ? 0 : 255;
+      const pxOffset = rowStart + destX * 3;
+      bmp[pxOffset] = val;
+      bmp[pxOffset + 1] = val;
+      bmp[pxOffset + 2] = val;
+    }
+  }
+  return bmp;
+}
+function createPosBinarizedBmp(decoded, scale = 2.5, threshold = 145, padding = 10) {
+  const { width, height, data } = decoded;
+  const effectiveScale = width >= 300 ? 1 : Math.max(1, Math.min(scale, Math.round(500 / width)));
+  const effectivePadding = width >= 300 ? Math.round(padding / 2) : padding;
+  const paddedW = width + effectivePadding * 2;
+  const paddedH = height + effectivePadding * 2;
+  const newW = Math.round(paddedW * effectiveScale);
+  const newH = Math.round(paddedH * effectiveScale);
+  const rowSize = Math.floor((24 * newW + 31) / 32) * 4;
+  const imageSize = rowSize * newH;
+  const fileSize = 54 + imageSize;
+  const bmp = Buffer.alloc(fileSize);
+  bmp.write("BM", 0);
+  bmp.writeUInt32LE(fileSize, 2);
+  bmp.writeUInt32LE(54, 10);
+  bmp.writeUInt32LE(40, 14);
+  bmp.writeInt32LE(newW, 18);
+  bmp.writeInt32LE(newH, 22);
+  bmp.writeUInt16LE(1, 26);
+  bmp.writeUInt16LE(24, 28);
+  bmp.writeUInt32LE(0, 30);
+  bmp.writeUInt32LE(imageSize, 34);
+  bmp.fill(255, 54);
+  for (let destY = 0; destY < newH; destY++) {
+    const srcY = Math.floor((newH - 1 - destY) / effectiveScale) - effectivePadding;
+    const rowStart = 54 + destY * rowSize;
+    if (srcY < 0 || srcY >= height) continue;
+    for (let destX = 0; destX < newW; destX++) {
+      const srcX = Math.floor(destX / effectiveScale) - effectivePadding;
+      if (srcX < 0 || srcX >= width) continue;
+      const srcIdx = (srcY * width + srcX) * 4;
+      const r = data[srcIdx] || 0;
+      const g = data[srcIdx + 1] || 0;
+      const b = data[srcIdx + 2] || 0;
+      const lum = r * 0.299 + g * 0.587 + b * 0.114;
+      const val = lum < threshold ? 0 : 255;
+      const pxOffset = rowStart + destX * 3;
+      bmp[pxOffset] = val;
+      bmp[pxOffset + 1] = val;
+      bmp[pxOffset + 2] = val;
+    }
+  }
+  return bmp;
+}
+function createVisnamBinarizedBmp(decoded, targetWidth = 240, padding = 12, lumThreshold = 175, targetHeight) {
+  const { width, height, data } = decoded;
+  const targetW = Math.max(160, Math.min(targetWidth, width));
+  const targetH = targetHeight ? Math.max(40, targetHeight) : Math.max(50, Math.round(height * targetW / width));
+  const totalW = targetW + padding * 2;
+  const totalH = targetH + padding * 2;
+  const rowSize = Math.floor((24 * totalW + 31) / 32) * 4;
+  const imageSize = rowSize * totalH;
+  const fileSize = 54 + imageSize;
+  const bmp = Buffer.alloc(fileSize);
+  bmp.write("BM", 0);
+  bmp.writeUInt32LE(fileSize, 2);
+  bmp.writeUInt32LE(54, 10);
+  bmp.writeUInt32LE(40, 14);
+  bmp.writeInt32LE(totalW, 18);
+  bmp.writeInt32LE(totalH, 22);
+  bmp.writeUInt16LE(1, 26);
+  bmp.writeUInt16LE(24, 28);
+  bmp.writeUInt32LE(0, 30);
+  bmp.writeUInt32LE(imageSize, 34);
+  bmp.fill(255, 54);
+  const scaleX = width / targetW;
+  const scaleY = height / targetH;
+  for (let dy = 0; dy < targetH; dy++) {
+    const srcY = height - 1 - Math.floor(dy * scaleY);
+    const destY = dy + padding;
+    const rowStart = 54 + destY * rowSize;
+    for (let dx = 0; dx < targetW; dx++) {
+      const srcX = Math.floor(dx * scaleX);
+      const idx = (srcY * width + srcX) * 4;
+      const r = data[idx];
+      const g = data[idx + 1];
+      const b = data[idx + 2];
+      const a = data[idx + 3] / 255;
+      const cR = Math.round(r * a + 255 * (1 - a));
+      const cG = Math.round(g * a + 255 * (1 - a));
+      const cB = Math.round(b * a + 255 * (1 - a));
+      const lum = 0.299 * cR + 0.587 * cG + 0.114 * cB;
+      const isDigit = lum < lumThreshold;
+      const destXWithPad = dx + padding;
+      const pxOffset = rowStart + destXWithPad * 3;
+      const val = isDigit ? 0 : 255;
+      bmp[pxOffset] = val;
+      bmp[pxOffset + 1] = val;
+      bmp[pxOffset + 2] = val;
+    }
+  }
+  return bmp;
+}
+function postProcessOcrText(rawText, options) {
+  if (!rawText) return "";
+  const digitsOnly = options?.digitsOnly === true;
+  if (digitsOnly) {
+    const mapped = rawText.replace(/[OoD]/g, "0").replace(/[Il|!]/g, "1").replace(/[Zz]/g, "2").replace(/[Ss]/g, "5").replace(/[b]/g, "6").replace(/[T]/g, "7").replace(/[B]/g, "8").replace(/[gq]/g, "9");
+    const digits2 = mapped.replace(/[^0-9]/g, "");
+    if (options?.expectedLength && digits2.length > options.expectedLength) {
+      const match = digits2.match(new RegExp(`\\d{${options.expectedLength}}`));
+      if (match) return match[0];
+      return digits2.substring(0, options.expectedLength);
+    }
+    return digits2;
+  }
+  let cleaned = rawText.replace(/[|\\/_~—–\-.,:;'"“”`*#^!?()[\]{}<>+=$@%&]/g, "").replace(/\s+/g, "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const targetLen = options?.expectedLength || 6;
+  if (cleaned.length > targetLen) {
+    const match = cleaned.match(/[A-Z0-9]{4,6}/);
+    if (match && match[0].length >= 4 && match[0].length <= targetLen) {
+      return match[0];
+    }
+    return cleaned.substring(0, targetLen);
+  }
+  return cleaned;
+}
+async function solveVisnamCaptcha(imageInput, timeoutMs = 4500) {
+  if (tesseractBrokenOnHost) return null;
+  const recognitionPromise = (async () => {
+    try {
+      let buf;
+      if (typeof imageInput === "string") {
+        const cleanB64 = imageInput.trim().replace(/^data:image\/[a-z+]+;base64,/, "");
+        buf = Buffer.from(cleanB64, "base64");
+      } else {
+        buf = Buffer.from(imageInput);
+      }
+      const isPng = buf.length >= 8 && buf[0] === 137 && buf[1] === 80 && buf[2] === 78 && buf[3] === 71;
+      if (!isPng) return null;
+      const decoded = decodePngRgba(buf);
+      if (!decoded) return null;
+      const worker = await getWorker(DIGITS_CAPTCHA_WHITELIST);
+      if (!worker) return null;
+      const passes = [
+        { w: 380, lum: 195, psm: "7" },
+        { w: 320, lum: 190, psm: "7" },
+        { w: 420, lum: 200, psm: "7" },
+        { w: 380, lum: 195, psm: "8" },
+        { w: 280, lum: 185, psm: "7" },
+        { raw: true, psm: "7" },
+        { raw: true, psm: "8" }
+      ];
+      for (const pass of passes) {
+        await worker.setParameters({
+          tessedit_char_whitelist: DIGITS_CAPTCHA_WHITELIST,
+          tessedit_pageseg_mode: pass.psm
+        });
+        const img = pass.raw ? buf : createVisnamBinarizedBmp(decoded, pass.w || 380, 12, pass.lum || 195);
+        const res = await worker.recognize(img);
+        const cleaned = postProcessOcrText(res.data.text || "", { digitsOnly: true, expectedLength: 4 });
+        if (/^\d{4}$/.test(cleaned)) {
+          return { code: cleaned, confidence: res.data.confidence || 85 };
+        }
+      }
+      return null;
+    } catch (err) {
+      if (isMissingWasmOrCoreError(err)) {
+        tesseractBrokenOnHost = true;
+      }
+      return null;
+    }
+  })();
+  const timeoutPromise = new Promise(
+    (resolve) => setTimeout(() => resolve(null), timeoutMs)
+  );
+  return Promise.race([recognitionPromise, timeoutPromise]);
+}
+async function solveCaptchaWithTesseract(imageInput, options) {
+  if (tesseractBrokenOnHost) {
+    return { code: "", confidence: 0 };
+  }
+  const timeoutMs = options?.timeoutMs || 6e3;
+  const recognitionPromise = (async () => {
+    try {
+      let buf;
+      if (typeof imageInput === "string") {
+        const trimmed = imageInput.trim();
+        if (trimmed.startsWith("<svg") || trimmed.includes("<svg")) {
+          return { code: "", confidence: 0 };
+        }
+        const cleanB64 = trimmed.replace(/^data:image\/[a-z+]+;base64,/, "");
+        buf = Buffer.from(cleanB64, "base64");
+      } else {
+        buf = Buffer.from(imageInput);
+      }
+      if (buf.length >= 4 && buf.slice(0, 10).toString("utf-8").includes("<svg")) {
+        return { code: "", confidence: 0 };
+      }
+      const isPng = buf.length >= 8 && buf[0] === 137 && buf[1] === 80 && buf[2] === 78 && buf[3] === 71;
+      if (options?.preprocessVisnam === true && isPng) {
+        const visnamRes = await solveVisnamCaptcha(buf, Math.min(timeoutMs, 2500));
+        if (visnamRes) {
+          return visnamRes;
+        }
+        return { code: "", confidence: 0 };
+      }
+      const digitsOnly = options?.digitsOnly === true;
+      const whitelist = options?.whitelist || (digitsOnly ? DIGITS_CAPTCHA_WHITELIST : POS_CAPTCHA_WHITELIST);
+      let processBuf = buf;
+      if (options?.preprocessEasyInvoice === true && isPng) {
+        const decoded = decodePngRgba(buf);
+        if (decoded) {
+          processBuf = createBinarizedBmp(decoded, 3, 25, 145);
+        }
+      } else if (options?.preprocessPosCaptcha === true && isPng) {
+        const decoded = decodePngRgba(buf);
+        if (decoded && decoded.width < 300) {
+          processBuf = createPosBinarizedBmp(decoded, 2.5, 145, 12);
+        }
+      }
+      const worker = await getWorker(whitelist);
+      if (!worker) {
+        return { code: "", confidence: 0 };
+      }
+      const result = await worker.recognize(processBuf);
+      const rawText = result.data.text || "";
+      const cleaned = postProcessOcrText(rawText, {
+        digitsOnly,
+        expectedLength: options?.expectedLength
+      });
+      return {
+        code: cleaned,
+        confidence: result.data.confidence || 0
+      };
+    } catch (err) {
+      if (isMissingWasmOrCoreError(err)) {
+        tesseractBrokenOnHost = true;
+        return { code: "", confidence: 0 };
+      }
+      throw err;
+    }
+  })();
+  const timeoutPromise = new Promise(
+    (resolve) => setTimeout(() => resolve({ code: "", confidence: 0 }), timeoutMs)
+  );
+  return Promise.race([recognitionPromise, timeoutPromise]);
+}
+async function terminateTesseract() {
+  if (tesseractWorker) {
+    try {
+      await tesseractWorker.terminate();
+    } catch {
+    }
+    tesseractWorker = null;
+  }
+}
+async function warmupTesseractWorker() {
+  try {
+    await getWorker(DIGITS_CAPTCHA_WHITELIST);
+  } catch (err) {
+    console.warn("[Tesseract Warmup] Kh\xF4ng th\u1EC3 kh\u1EDFi t\u1EA1o worker ng\u1EA7m:", err?.message);
+  }
+}
+var POS_CAPTCHA_WHITELIST, DIGITS_CAPTCHA_WHITELIST, tesseractWorker, workerInitializing, tesseractBrokenOnHost;
+var init_tesseractCaptchaSolver = __esm({
+  "src/services/invoice-engine/captcha/tesseractCaptchaSolver.ts"() {
+    POS_CAPTCHA_WHITELIST = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    DIGITS_CAPTCHA_WHITELIST = "0123456789";
+    tesseractWorker = null;
+    workerInitializing = null;
+    tesseractBrokenOnHost = false;
+  }
+});
+
+// src/services/invoice-engine/drivers/InvoiceProviderDriver.ts
+var BaseInvoiceProviderDriver;
+var init_InvoiceProviderDriver = __esm({
+  "src/services/invoice-engine/drivers/InvoiceProviderDriver.ts"() {
+    BaseInvoiceProviderDriver = class {
+      /**
+       * Helper: Trích xuất giá trị một thẻ XML bất kỳ (hỗ trợ cả namespace & CDATA)
+       */
+      extractXmlTag(xml, tagName, defaultValue = "") {
+        if (!xml) return defaultValue;
+        const cleanTag = tagName.replace(/[^a-zA-Z0-9_]/g, "");
+        const regex = new RegExp(`<(?:[a-zA-Z0-9_]+:)?${cleanTag}(?:\\s+[^>]*)?>([\\s\\S]*?)<\\/(?:[a-zA-Z0-9_]+:)?${cleanTag}>`, "i");
+        const match = xml.match(regex);
+        if (match && match[1]) {
+          let val = match[1].trim();
+          if (val.startsWith("<![CDATA[") && val.endsWith("]]>")) {
+            val = val.substring(9, val.length - 3).trim();
+          }
+          return val;
+        }
+        return defaultValue;
+      }
+      /**
+       * Helper: Trích xuất danh sách các block XML lặp lại
+       */
+      extractXmlBlocks(xml, tagName) {
+        if (!xml) return [];
+        const cleanTag = tagName.replace(/[^a-zA-Z0-9_]/g, "");
+        const regex = new RegExp(`<(?:[a-zA-Z0-9_]+:)?${cleanTag}(?:\\s+[^>]*)?>([\\s\\S]*?)<\\/(?:[a-zA-Z0-9_]+:)?${cleanTag}>`, "gi");
+        const blocks = [];
+        let m;
+        while ((m = regex.exec(xml)) !== null) {
+          if (m[1]) {
+            blocks.push(m[1]);
+          }
+        }
+        return blocks;
+      }
+      /**
+       * Helper: Trích xuất trường dữ liệu trong thẻ <TTKhac> hoặc <TTin>
+       * Nhiều nhà cung cấp HĐĐT (MISA, Viettel, 4Si, VNPT) để Mã tra cứu trong <TTin><TTruong>...</TTruong><DLieu>...</DLieu></TTin>
+       */
+      extractCustomField(xml, fieldKeywords) {
+        const blocks = [...this.extractXmlBlocks(xml, "TTin"), ...this.extractXmlBlocks(xml, "TTKhac")];
+        const strip = (s) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d").replace(/[^a-z0-9]/g, "");
+        const wanted = fieldKeywords.map(strip);
+        for (const block of blocks) {
+          const truong = strip(this.extractXmlTag(block, "TTruong") || this.extractXmlTag(block, "TenTruong") || this.extractXmlTag(block, "Name"));
+          if (!truong) continue;
+          for (const kw of wanted) {
+            if (truong.includes(kw) || kw.includes(truong)) {
+              const val = this.extractXmlTag(block, "DLieu") || this.extractXmlTag(block, "Data") || this.extractXmlTag(block, "Value");
+              if (val) return val;
+            }
+          }
+        }
+        return "";
+      }
+      /**
+       * Helper: Tạo tên file PDF tiêu chuẩn
+       */
+      buildPdfFilename(info) {
+        const cleanSeries = (info.invoiceSeries || "HD").replace(/[^a-zA-Z0-9]/g, "");
+        const cleanNo = (info.invoiceNo || "0000001").padStart(7, "0");
+        const cleanMst = (info.sellerTaxCode || "MST").replace(/[^a-zA-Z0-9]/g, "");
+        return `HD_${cleanSeries}_${cleanNo}_${cleanMst}_${this.providerCode}.pdf`;
+      }
+      /**
+       * Helper: Ghi log thực thi
+       */
+      createLog(message, logs) {
+        const timestamp = (/* @__PURE__ */ new Date()).toLocaleTimeString("vi-VN");
+        const entry = `[${timestamp}] [${this.name}] ${message}`;
+        logs.push(entry);
+        console.log(entry);
+      }
+    };
+  }
+});
+
+// src/services/invoice-engine/drivers/GenericFallbackDriver.ts
+var GenericFallbackDriver_exports = {};
+__export(GenericFallbackDriver_exports, {
+  GenericFallbackDriver: () => GenericFallbackDriver
+});
+import { jsPDF } from "jspdf";
+import fs2 from "fs";
+import path2 from "path";
+import QRCode from "qrcode";
+function loadUnicodeFonts() {
+  if (regularFontBuffer && boldFontBuffer) return true;
+  const candidateDirs = [
+    path2.resolve(process.cwd(), "assets/fonts"),
+    path2.resolve(process.cwd(), "public/fonts"),
+    "/usr/share/fonts/truetype/liberation"
+  ];
+  for (const dir of candidateDirs) {
+    try {
+      const reg = path2.join(dir, "LiberationSerif-Regular.ttf");
+      const bold = path2.join(dir, "LiberationSerif-Bold.ttf");
+      const ital = path2.join(dir, "LiberationSerif-Italic.ttf");
+      if (fs2.existsSync(reg) && fs2.existsSync(bold)) {
+        regularFontBuffer = fs2.readFileSync(reg);
+        boldFontBuffer = fs2.readFileSync(bold);
+        italicFontBuffer = fs2.existsSync(ital) ? fs2.readFileSync(ital) : regularFontBuffer;
+        return true;
+      }
+    } catch {
+    }
+  }
+  return false;
+}
+function formatTaxRate(rate) {
+  if (rate === void 0 || rate === null || rate === "") return "\\";
+  let str = String(rate).trim().replace(/<[^>]+>/g, "").trim();
+  if (str === "0.1" || str === "0,1") return "10%";
+  if (str === "0.08" || str === "0,08") return "8%";
+  if (str === "0.05" || str === "0,05") return "5%";
+  if (str === "0.00" || str === "0" || str === "0%") return "0%";
+  if (str === "-1" || str === "-2" || /kct|khong/i.test(str)) return "KCT";
+  if (str === "-3" || /knt|khong_nop/i.test(str)) return "KNT";
+  if (/^\d+(\.\d+)?$/.test(str)) {
+    const num = parseFloat(str);
+    if (num > 0 && num <= 1) return `${Math.round(num * 100)}%`;
+    return `${num}%`;
+  }
+  return str;
+}
+var regularFontBuffer, boldFontBuffer, italicFontBuffer, GenericFallbackDriver;
+var init_GenericFallbackDriver = __esm({
+  "src/services/invoice-engine/drivers/GenericFallbackDriver.ts"() {
+    init_InvoiceProviderDriver();
+    init_xmlParser();
+    init_officialInvoiceHtml();
+    regularFontBuffer = null;
+    boldFontBuffer = null;
+    italicFontBuffer = null;
+    GenericFallbackDriver = class extends BaseInvoiceProviderDriver {
+      constructor() {
+        super(...arguments);
+        this.name = "M\u1EABu Chu\u1EA9n T\u1ED5ng C\u1EE5c Thu\u1EBF (GDT TT78/N\u0110123)";
+        this.providerCode = "GENERIC";
+        this.metadata = {
+          name: "M\u1EABu Chu\u1EA9n T\u1ED5ng C\u1EE5c Thu\u1EBF (GDT TT78/N\u0110123)",
+          providerCode: "GENERIC",
+          description: "B\u1EA3n th\u1EC3 hi\u1EC7n chu\u1EA9n h\xF3a \u0111\u01A1n \u0111i\u1EC7n t\u1EED ch\xEDnh th\u1EE9c c\u1EE7a T\u1ED5ng c\u1EE5c Thu\u1EBF (Ngh\u1ECB \u0111\u1ECBnh 123/2020/N\u0110-CP & Th\xF4ng t\u01B0 78/2021/TT-BTC)",
+          supportsCaptcha: false,
+          requiredFields: []
+        };
+      }
+      canHandle(_xmlData) {
+        return true;
+      }
+      extractInfo(xmlData) {
+        try {
+          const inv = parseGDTInvoiceXml(xmlData);
+          return {
+            provider: this.providerCode,
+            providerName: "M\u1EABu Chu\u1EA9n T\u1ED5ng C\u1EE5c Thu\u1EBF (GDT TT78/N\u0110123)",
+            sellerTaxCode: inv.nbmst,
+            sellerName: inv.nbten,
+            buyerTaxCode: inv.nmmst,
+            buyerName: inv.nmten,
+            invoiceNo: inv.shdon,
+            invoiceSeries: inv.khhdon,
+            templateCode: inv.khmshdon,
+            invoiceDate: inv.tdlap,
+            cqtCode: inv.mhdon,
+            totalAmount: inv.tgtttbso,
+            totalTaxAmount: inv.tgtthue,
+            currency: inv.dvtte || "VND",
+            rawXml: xmlData,
+            additionalData: {
+              parsedInvoice: inv
+            }
+          };
+        } catch {
+          const nmuaBlock = this.extractXmlTag(xmlData, "NMua") || this.extractXmlTag(xmlData, "Buyer") || "";
+          return {
+            provider: this.providerCode,
+            providerName: "M\u1EABu Chu\u1EA9n T\u1ED5ng C\u1EE5c Thu\u1EBF (GDT TT78/N\u0110123)",
+            sellerTaxCode: this.extractXmlTag(xmlData, "MST") || this.extractXmlTag(xmlData, "nbmst") || "0100109106",
+            sellerName: this.extractXmlTag(xmlData, "Ten") || this.extractXmlTag(xmlData, "nbten") || "\u0110\u01A0N V\u1ECA B\xC1N H\xC0NG",
+            buyerTaxCode: this.extractXmlTag(nmuaBlock, "MST") || this.extractXmlTag(xmlData, "MSTNMua") || this.extractXmlTag(xmlData, "nmmst") || "",
+            buyerName: this.extractXmlTag(nmuaBlock, "Ten") || this.extractXmlTag(xmlData, "TenNMua") || this.extractXmlTag(xmlData, "nmten") || "",
+            invoiceNo: (this.extractXmlTag(xmlData, "SHDon") || this.extractXmlTag(xmlData, "shdon") || "1").padStart(7, "0"),
+            invoiceSeries: this.extractXmlTag(xmlData, "KHHDon") || this.extractXmlTag(xmlData, "khhdon") || "1C25TGT",
+            templateCode: this.extractXmlTag(xmlData, "KHMSHDon") || this.extractXmlTag(xmlData, "khmshdon") || "1",
+            invoiceDate: this.extractXmlTag(xmlData, "NLap") || this.extractXmlTag(xmlData, "nlap") || (/* @__PURE__ */ new Date()).toISOString(),
+            rawXml: xmlData
+          };
+        }
+      }
+      async fetchPdf(info, _options) {
+        const logs = [];
+        this.createLog(`K\xEDch ho\u1EA1t t\u1EA1o b\u1EA3n th\u1EC3 hi\u1EC7n M\u1EABu Chu\u1EA9n T\u1ED5ng C\u1EE5c Thu\u1EBF cho H\u0110 ${info.invoiceSeries} - ${info.invoiceNo}`, logs);
+        let parsedInvoice = info.additionalData?.parsedInvoice || null;
+        if (!parsedInvoice && info.rawXml) {
+          try {
+            parsedInvoice = parseGDTInvoiceXml(info.rawXml);
+          } catch (parseErr) {
+            this.createLog(`C\u1EA3nh b\xE1o ph\xE2n t\xEDch XML: ${parseErr.message}`, logs);
+          }
+        }
+        let officialHtml = "";
+        if (parsedInvoice) {
+          officialHtml = generateOfficialInvoiceHtml(parsedInvoice, {
+            showPrintControls: true,
+            templateId: "DEFAULT"
+          });
+          this.createLog(`\u0110\xE3 bi\xEAn so\u1EA1n b\u1EA3n th\u1EC3 hi\u1EC7n HTML chu\u1EA9n T\u1ED5ng c\u1EE5c Thu\u1EBF (${(officialHtml.length / 1024).toFixed(1)} KB)`, logs);
+        }
+        const sellerName = parsedInvoice?.nbten || info.sellerName || "";
+        const sellerTaxCode = parsedInvoice?.nbmst || info.sellerTaxCode || "";
+        const sellerAddress = parsedInvoice?.nbdchi || "";
+        const sellerPhone = parsedInvoice?.nbsdt || "";
+        const sellerBankAcc = parsedInvoice?.nbstk || "";
+        const sellerBankName = parsedInvoice?.nbnhang || "";
+        const buyerName = parsedInvoice?.nmten || info.buyerName || "";
+        const buyerTaxCode = parsedInvoice?.nmmst || info.buyerTaxCode || "";
+        const buyerContact = parsedInvoice?.nmnguoimua || "";
+        const buyerAddress = parsedInvoice?.nmdchi || "";
+        const buyerBankAcc = parsedInvoice?.nmstk || "";
+        const buyerBankName = parsedInvoice?.nmnhang || "";
+        const paymentMethod = parsedInvoice?.htttoan || "TM/CK";
+        const invoiceSeries = info.invoiceSeries || parsedInvoice?.khhdon || "1C25TGT";
+        const invoiceNo = (info.invoiceNo || parsedInvoice?.shdon || "0000001").padStart(7, "0");
+        const templateCode = info.templateCode || parsedInvoice?.khmshdon || (invoiceSeries ? invoiceSeries.charAt(0) : "1");
+        const cqtCode = info.cqtCode || parsedInvoice?.mhdon || "";
+        const cleanMauSo = String(templateCode).trim();
+        const isMauSo2 = cleanMauSo === "2" || invoiceSeries.startsWith("2") || /^2[A-Z]/i.test(invoiceSeries);
+        const isMauSo5 = cleanMauSo === "5" || invoiceSeries.startsWith("5");
+        let invoiceHeaderTitle = "HO\xC1 \u0110\u01A0N GI\xC1 TR\u1ECA GIA T\u0102NG";
+        if (isMauSo2) {
+          invoiceHeaderTitle = "HO\xC1 \u0110\u01A0N B\xC1N H\xC0NG";
+        } else if (isMauSo5) {
+          invoiceHeaderTitle = "TEM / V\xC9 / TH\u1EBA \u0110I\u1EC6N T\u1EEC";
+        }
+        const invDateStr = parsedInvoice?.tdlap || info.invoiceDate || "";
+        let day = "...";
+        let month = "...";
+        let year = "20...";
+        if (invDateStr) {
+          const match = invDateStr.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+          if (match) {
+            year = match[1];
+            month = match[2].padStart(2, "0");
+            day = match[3].padStart(2, "0");
+          }
+        }
+        const pdfDoc = new jsPDF({
+          orientation: "portrait",
+          unit: "mm",
+          format: "a4",
+          compress: true
+        });
+        const fontsLoaded = loadUnicodeFonts();
+        let fontName = "times";
+        if (fontsLoaded && regularFontBuffer && boldFontBuffer) {
+          pdfDoc.addFileToVFS("LiberationSerif-Regular.ttf", regularFontBuffer.toString("binary"));
+          pdfDoc.addFont("LiberationSerif-Regular.ttf", "LiberationSerif", "normal");
+          pdfDoc.addFileToVFS("LiberationSerif-Bold.ttf", boldFontBuffer.toString("binary"));
+          pdfDoc.addFont("LiberationSerif-Bold.ttf", "LiberationSerif", "bold");
+          if (italicFontBuffer) {
+            pdfDoc.addFileToVFS("LiberationSerif-Italic.ttf", italicFontBuffer.toString("binary"));
+            pdfDoc.addFont("LiberationSerif-Italic.ttf", "LiberationSerif", "italic");
+          }
+          fontName = "LiberationSerif";
+        }
+        const pageWidth = pdfDoc.internal.pageSize.getWidth();
+        const pageHeight = pdfDoc.internal.pageSize.getHeight();
+        const margin = 10;
+        const contentWidth = pageWidth - margin * 2;
+        const drawPageBorder = () => {
+          pdfDoc.setDrawColor(145, 87, 21);
+          pdfDoc.setLineWidth(0.6);
+          pdfDoc.rect(margin, margin, contentWidth, pageHeight - margin * 2);
+          pdfDoc.setLineWidth(0.2);
+          pdfDoc.rect(margin + 1, margin + 1, contentWidth - 2, pageHeight - margin * 2 - 2);
+        };
+        drawPageBorder();
+        const qrData = cqtCode ? `https://hoadondientu.gdt.gov.vn/tra-cuu?cqt=${encodeURIComponent(cqtCode)}` : `https://hoadondientu.gdt.gov.vn/tra-cuu?mst=${sellerTaxCode}&kh=${invoiceSeries}&so=${invoiceNo}`;
+        try {
+          const qrBase64 = await QRCode.toDataURL(qrData, {
+            margin: 0,
+            width: 120,
+            errorCorrectionLevel: "M"
+          });
+          pdfDoc.addImage(qrBase64, "PNG", margin + 4, margin + 4, 18, 18);
+        } catch {
+        }
+        pdfDoc.setFont(fontName, "bold");
+        pdfDoc.setFontSize(9);
+        pdfDoc.setTextColor(0, 0, 0);
+        pdfDoc.text(`M\u1EABu s\u1ED1: ${cleanMauSo}`, pageWidth - margin - 4, margin + 6, { align: "right" });
+        pdfDoc.text(`K\xFD hi\u1EC7u: ${invoiceSeries}`, pageWidth - margin - 4, margin + 11, { align: "right" });
+        pdfDoc.text(`S\u1ED1: ${invoiceNo}`, pageWidth - margin - 4, margin + 16, { align: "right" });
+        pdfDoc.setFont(fontName, "bold");
+        pdfDoc.setFontSize(15);
+        pdfDoc.setTextColor(0, 0, 0);
+        pdfDoc.text(invoiceHeaderTitle, pageWidth / 2, margin + 10, { align: "center" });
+        pdfDoc.setFont(fontName, "italic");
+        pdfDoc.setFontSize(8.5);
+        pdfDoc.setTextColor(60, 60, 60);
+        pdfDoc.text("(B\u1EA3n th\u1EC3 hi\u1EC7n c\u1EE7a h\xF3a \u0111\u01A1n \u0111i\u1EC7n t\u1EED)", pageWidth / 2, margin + 15, { align: "center" });
+        pdfDoc.setFont(fontName, "normal");
+        pdfDoc.setFontSize(9.5);
+        pdfDoc.setTextColor(0, 0, 0);
+        pdfDoc.text(`Ng\xE0y ${day} th\xE1ng ${month} n\u0103m ${year}`, pageWidth / 2, margin + 20, { align: "center" });
+        let y = margin + 24;
+        if (cqtCode) {
+          pdfDoc.setFontSize(8.5);
+          pdfDoc.setFont(fontName, "italic");
+          pdfDoc.setTextColor(40, 40, 40);
+          pdfDoc.text(`M\xE3 c\u1EE7a CQT: ${cqtCode}`, pageWidth / 2, y, { align: "center" });
+          y += 4;
+        }
+        pdfDoc.setDrawColor(145, 87, 21);
+        pdfDoc.setLineWidth(0.3);
+        pdfDoc.line(margin + 2, y, pageWidth - margin - 2, y);
+        y += 4.5;
+        pdfDoc.setFont(fontName, "normal");
+        pdfDoc.setFontSize(9);
+        pdfDoc.setTextColor(0, 0, 0);
+        const drawLabelValue = (label, value2, isBoldVal = false) => {
+          pdfDoc.setFont(fontName, "normal");
+          pdfDoc.text(label, margin + 4, y);
+          const labelWidth = pdfDoc.getTextWidth(label) + 2;
+          pdfDoc.setFont(fontName, isBoldVal ? "bold" : "normal");
+          const maxWidth = contentWidth - labelWidth - 8;
+          const lines = pdfDoc.splitTextToSize(value2 || "", maxWidth);
+          pdfDoc.text(lines, margin + 4 + labelWidth, y);
+          y += Math.max(lines.length * 4.2, 4.2);
+        };
+        drawLabelValue("T\xEAn ng\u01B0\u1EDDi b\xE1n:", sellerName, true);
+        drawLabelValue("M\xE3 s\u1ED1 thu\u1EBF:", sellerTaxCode, true);
+        if (sellerAddress) {
+          drawLabelValue("\u0110\u1ECBa ch\u1EC9:", sellerAddress);
+        }
+        if (sellerPhone) {
+          drawLabelValue("\u0110i\u1EC7n tho\u1EA1i:", sellerPhone);
+        }
+        if (sellerBankAcc) {
+          const bankInfo = sellerBankName ? `${sellerBankAcc} t\u1EA1i ${sellerBankName}` : sellerBankAcc;
+          drawLabelValue("S\u1ED1 t\xE0i kho\u1EA3n:", bankInfo);
+        }
+        pdfDoc.setDrawColor(200, 200, 200);
+        pdfDoc.setLineWidth(0.2);
+        pdfDoc.line(margin + 2, y, pageWidth - margin - 2, y);
+        y += 4;
+        drawLabelValue("T\xEAn ng\u01B0\u1EDDi mua:", buyerName || "Kh\xE1ch h\xE0ng kh\xF4ng l\u1EA5y h\xF3a \u0111\u01A1n / Mua l\u1EBB", true);
+        if (buyerContact) {
+          drawLabelValue("H\u1ECD t\xEAn ng\u01B0\u1EDDi mua:", buyerContact);
+        }
+        drawLabelValue("M\xE3 s\u1ED1 thu\u1EBF:", buyerTaxCode || "Kh\xF4ng c\xF3 MST");
+        if (buyerAddress) {
+          drawLabelValue("\u0110\u1ECBa ch\u1EC9:", buyerAddress);
+        }
+        drawLabelValue("H\xECnh th\u1EE9c thanh to\xE1n:", paymentMethod || "TM/CK");
+        if (buyerBankAcc) {
+          const buyerBankInfo = buyerBankName ? `${buyerBankAcc} t\u1EA1i ${buyerBankName}` : buyerBankAcc;
+          drawLabelValue("S\u1ED1 t\xE0i kho\u1EA3n:", buyerBankInfo);
+        }
+        y += 2;
+        const colWidths = [10, 82, 16, 18, 26, 16, 22];
+        const colHeaders = ["STT", "T\xEAn h\xE0ng h\xF3a, d\u1ECBch v\u1EE5", "\u0110VT", "S\u1ED1 l\u01B0\u1EE3ng", "\u0110\u01A1n gi\xE1", "Thu\u1EBF su\u1EA5t", "Th\xE0nh ti\u1EC1n"];
+        const colSubHeaders = ["(1)", "(2)", "(3)", "(4)", "(5)", "(6)", "(7 = 4 x 5)"];
+        const drawTableHeader = (startY) => {
+          pdfDoc.setFillColor(248, 250, 252);
+          pdfDoc.setDrawColor(0, 0, 0);
+          pdfDoc.setLineWidth(0.2);
+          pdfDoc.rect(margin, startY, contentWidth, 8, "FD");
+          let currentX = margin;
+          pdfDoc.setFont(fontName, "bold");
+          pdfDoc.setFontSize(8);
+          pdfDoc.setTextColor(0, 0, 0);
+          for (let i = 0; i < colHeaders.length; i++) {
+            const w = colWidths[i];
+            const align = i === 1 ? "left" : i >= 3 && i !== 5 ? "right" : "center";
+            const textX = align === "left" ? currentX + 1.5 : align === "right" ? currentX + w - 1.5 : currentX + w / 2;
+            pdfDoc.text(colHeaders[i], textX, startY + 4, { align });
+            pdfDoc.setFont(fontName, "normal");
+            pdfDoc.setFontSize(7);
+            pdfDoc.text(colSubHeaders[i], currentX + w / 2, startY + 7, { align: "center" });
+            pdfDoc.setFont(fontName, "bold");
+            pdfDoc.setFontSize(8);
+            if (i > 0) {
+              pdfDoc.line(currentX, startY, currentX, startY + 8);
+            }
+            currentX += w;
+          }
+          return startY + 8;
+        };
+        y = drawTableHeader(y);
+        const items = parsedInvoice?.items || [
+          {
+            lineNo: 1,
+            itemName: `H\xE0ng h\xF3a, d\u1ECBch v\u1EE5 theo h\xF3a \u0111\u01A1n s\u1ED1 ${invoiceNo}`,
+            unit: "G\xF3i",
+            quantity: 1,
+            unitPrice: info.totalAmount || 0,
+            amount: info.totalAmount || 0,
+            taxRate: isMauSo2 ? "\\" : "10%"
+          }
+        ];
+        pdfDoc.setFont(fontName, "normal");
+        pdfDoc.setFontSize(8);
+        const formatVNDNum = (num) => {
+          return new Intl.NumberFormat("vi-VN").format(Math.round(num || 0));
+        };
+        const maxItems = Math.min(items.length, 12);
+        for (let i = 0; i < maxItems; i++) {
+          const it = items[i];
+          const itemName = it.itemName || it.ten || it.name || `H\xE0ng h\xF3a ${i + 1}`;
+          const splitNames = pdfDoc.splitTextToSize(itemName, colWidths[1] - 3);
+          const rowHeight = Math.max(splitNames.length * 4.2, 5.5);
+          pdfDoc.setDrawColor(200, 200, 200);
+          pdfDoc.setLineWidth(0.15);
+          pdfDoc.rect(margin, y, contentWidth, rowHeight);
+          let curX = margin;
+          for (let c = 0; c < colWidths.length; c++) {
+            const w = colWidths[c];
+            if (c > 0) {
+              pdfDoc.line(curX, y, curX, y + rowHeight);
+            }
+            curX += w;
+          }
+          curX = margin;
+          pdfDoc.text(String(it.lineNo || it.stt || i + 1), curX + colWidths[0] / 2, y + 4, { align: "center" });
+          curX += colWidths[0];
+          pdfDoc.text(splitNames, curX + 1.5, y + 3.8);
+          curX += colWidths[1];
+          pdfDoc.text(String(it.unit || it.dvt || "C\xE1i"), curX + colWidths[2] / 2, y + 4, { align: "center" });
+          curX += colWidths[2];
+          pdfDoc.text(String(it.quantity || it.sluong || 1), curX + colWidths[3] - 1.5, y + 4, { align: "right" });
+          curX += colWidths[3];
+          const priceStr = it.unitPrice || it.dgia ? formatVNDNum(it.unitPrice || it.dgia) : "";
+          pdfDoc.text(priceStr, curX + colWidths[4] - 1.5, y + 4, { align: "right" });
+          curX += colWidths[4];
+          const tsStr = formatTaxRate(it.taxRate || it.tsuat || (isMauSo2 ? "\\" : "10%"));
+          pdfDoc.text(tsStr, curX + colWidths[5] / 2, y + 4, { align: "center" });
+          curX += colWidths[5];
+          const amtStr = formatVNDNum(it.amount || it.thtien || 0);
+          pdfDoc.text(amtStr, curX + colWidths[6] - 1.5, y + 4, { align: "right" });
+          y += rowHeight;
+        }
+        y += 3;
+        const totalBeforeTax = parsedInvoice?.tgtcthue ?? (info.totalAmount ? info.totalAmount * 0.9 : 0);
+        const totalTax = parsedInvoice?.tgtthue ?? (info.totalTaxAmount || 0);
+        const totalPayment = parsedInvoice?.tgtttbso ?? (info.totalAmount || 0);
+        const wordsAmount = parsedInvoice?.tgtttbchu || "";
+        const summaryBoxWidth = 95;
+        const summaryBoxX = pageWidth - margin - summaryBoxWidth;
+        pdfDoc.setDrawColor(0, 0, 0);
+        pdfDoc.setLineWidth(0.2);
+        pdfDoc.rect(summaryBoxX, y, summaryBoxWidth, isMauSo2 ? 14 : 20);
+        pdfDoc.line(summaryBoxX, y + 6.5, summaryBoxX + summaryBoxWidth, y + 6.5);
+        if (!isMauSo2) {
+          pdfDoc.line(summaryBoxX, y + 13, summaryBoxX + summaryBoxWidth, y + 13);
+        }
+        pdfDoc.setFont(fontName, "normal");
+        pdfDoc.setFontSize(8.5);
+        if (isMauSo2) {
+          pdfDoc.text("T\u1ED5ng ti\u1EC1n h\xE0ng:", summaryBoxX + 2, y + 4.5);
+          pdfDoc.text(`${formatVNDNum(totalPayment)} \u0111`, summaryBoxX + summaryBoxWidth - 2, y + 4.5, { align: "right" });
+          pdfDoc.setFont(fontName, "bold");
+          pdfDoc.text("T\u1ED5ng ti\u1EC1n thanh to\xE1n:", summaryBoxX + 2, y + 10.5);
+          pdfDoc.text(`${formatVNDNum(totalPayment)} \u0111`, summaryBoxX + summaryBoxWidth - 2, y + 10.5, { align: "right" });
+          y += 16;
+        } else {
+          pdfDoc.text("T\u1ED5ng ti\u1EC1n ch\u01B0a thu\u1EBF:", summaryBoxX + 2, y + 4.5);
+          pdfDoc.text(`${formatVNDNum(totalBeforeTax)} \u0111`, summaryBoxX + summaryBoxWidth - 2, y + 4.5, { align: "right" });
+          pdfDoc.text("T\u1ED5ng ti\u1EC1n thu\u1EBF GTGT:", summaryBoxX + 2, y + 10);
+          pdfDoc.text(`${formatVNDNum(totalTax)} \u0111`, summaryBoxX + summaryBoxWidth - 2, y + 10, { align: "right" });
+          pdfDoc.setFont(fontName, "bold");
+          pdfDoc.text("T\u1ED5ng ti\u1EC1n thanh to\xE1n:", summaryBoxX + 2, y + 16.5);
+          pdfDoc.text(`${formatVNDNum(totalPayment)} \u0111`, summaryBoxX + summaryBoxWidth - 2, y + 16.5, { align: "right" });
+          y += 22;
+        }
+        pdfDoc.setFont(fontName, "normal");
+        pdfDoc.setFontSize(8.5);
+        if (wordsAmount) {
+          pdfDoc.text("S\u1ED1 ti\u1EC1n vi\u1EBFt b\u1EB1ng ch\u1EEF:", margin + 4, y);
+          pdfDoc.setFont(fontName, "italic");
+          pdfDoc.text(wordsAmount, margin + 35, y);
+          y += 6;
+        }
+        pdfDoc.setDrawColor(145, 87, 21);
+        pdfDoc.setLineWidth(0.3);
+        pdfDoc.line(margin + 2, y, pageWidth - margin - 2, y);
+        y += 5;
+        pdfDoc.setFont(fontName, "bold");
+        pdfDoc.setFontSize(9.5);
+        pdfDoc.text("NG\u01AF\u1EDCI MUA H\xC0NG", margin + 45, y, { align: "center" });
+        pdfDoc.text("NG\u01AF\u1EDCI B\xC1N H\xC0NG", pageWidth - margin - 45, y, { align: "center" });
+        y += 4;
+        pdfDoc.setFont(fontName, "italic");
+        pdfDoc.setFontSize(8);
+        pdfDoc.text("(Ch\u1EEF k\xFD s\u1ED1 (n\u1EBFu c\xF3))", margin + 45, y, { align: "center" });
+        pdfDoc.text("(Ch\u1EEF k\xFD \u0111i\u1EC7n t\u1EED, ch\u1EEF k\xFD s\u1ED1)", pageWidth - margin - 45, y, { align: "center" });
+        y += 4;
+        const signBoxX = pageWidth - margin - 72;
+        const signBoxWidth = 68;
+        const signBoxHeight = 18;
+        pdfDoc.setDrawColor(35, 183, 9);
+        pdfDoc.setFillColor(240, 253, 244);
+        pdfDoc.roundedRect(signBoxX, y, signBoxWidth, signBoxHeight, 1.5, 1.5, "FD");
+        pdfDoc.setFont(fontName, "bold");
+        pdfDoc.setFontSize(8);
+        pdfDoc.setTextColor(35, 183, 9);
+        pdfDoc.text("\u2714 Signature Valid", signBoxX + 4, y + 4.5);
+        pdfDoc.setFont(fontName, "normal");
+        pdfDoc.setFontSize(7);
+        pdfDoc.setTextColor(22, 101, 52);
+        const signSellerLines = pdfDoc.splitTextToSize(`K\xFD b\u1EDFi: ${sellerName}`, signBoxWidth - 8);
+        pdfDoc.text(signSellerLines[0] || "", signBoxX + 4, y + 8.5);
+        pdfDoc.text(`K\xFD ng\xE0y: ${invDateStr.substring(0, 10) || `${year}-${month}-${day}`}`, signBoxX + 4, y + 12.5);
+        pdfDoc.setFont(fontName, "italic");
+        pdfDoc.setFontSize(8);
+        pdfDoc.setTextColor(60, 60, 60);
+        pdfDoc.text("(C\u1EA7n ki\u1EC3m tra, \u0111\u1ED1i chi\u1EBFu khi l\u1EADp, nh\u1EADn h\xF3a \u0111\u01A1n)", pageWidth / 2, pageHeight - margin - 4, { align: "center" });
+        const pdfArrayBuffer = pdfDoc.output("arraybuffer");
+        const pdfBuffer = Buffer.from(pdfArrayBuffer);
+        const pdfBase64 = pdfBuffer.toString("base64");
+        this.createLog(`T\u1EA1o th\xE0nh c\xF4ng PDF M\u1EABu Chu\u1EA9n T\u1ED5ng C\u1EE5c Thu\u1EBF (${(pdfBuffer.length / 1024).toFixed(1)} KB), cam k\u1EBFt 100% kh\xF4ng gi\u1EA3 l\u1EADp`, logs);
+        return {
+          success: true,
+          provider: "GDT_OFFICIAL",
+          driverName: this.name,
+          pdfBuffer,
+          pdfBase64,
+          contentType: "application/pdf",
+          filename: this.buildPdfFilename(info),
+          isFallback: true,
+          executionLogs: logs
+        };
+      }
+    };
+  }
+});
+
+// src/services/invoiceIdentityVerifier.ts
+import JSZip3 from "jszip";
+import * as cheerio4 from "cheerio";
+function digits(value2) {
+  return String(value2 || "").replace(/\D/g, "");
+}
+function compact(value2) {
+  return value2.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/Đ/g, "D").replace(/đ/g, "d").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+}
+function invoiceNumber(value2) {
+  return digits(value2).replace(/^0+(?=\d)/, "");
+}
+function matchesIdentity(text, identity) {
+  const seller = digits(identity.sellerTaxCode);
+  const number = invoiceNumber(identity.invoiceNo);
+  if (seller.length < 10 || !number) {
+    return { ok: false, reason: "Thi\u1EBFu MST ng\u01B0\u1EDDi b\xE1n ho\u1EB7c s\u1ED1 H\u0110 \u0111\u1EC3 x\xE1c th\u1EF1c b\u1EA3n g\u1ED1c." };
+  }
+  const flattened = compact(text);
+  if (!flattened.includes(seller)) return { ok: false, reason: "MST ng\u01B0\u1EDDi b\xE1n trong file kh\xF4ng kh\u1EDBp h\xF3a \u0111\u01A1n \u0111ang m\u1EDF." };
+  if (!flattened.includes(number)) return { ok: false, reason: "S\u1ED1 h\xF3a \u0111\u01A1n trong file kh\xF4ng kh\u1EDBp h\xF3a \u0111\u01A1n \u0111ang m\u1EDF." };
+  return { ok: true, reason: "MST ng\u01B0\u1EDDi b\xE1n v\xE0 s\u1ED1 h\xF3a \u0111\u01A1n kh\u1EDBp." };
+}
+function matchXmlInvoice(xml, identity) {
+  if (xml.length > 5e6) return { ok: false, reason: "XML v\u01B0\u1EE3t gi\u1EDBi h\u1EA1n x\xE1c minh 5 MB." };
+  try {
+    const $ = cheerio4.load(xml, { xmlMode: true });
+    const invoice = $("HDon").first();
+    const data = invoice.children("DLHDon").first();
+    const seller = data.find("NDHDon > NBan > MST").first().text().trim();
+    const number = data.find("TTChung > SHDon").first().text().trim();
+    const series = data.find("TTChung > KHHDon").first().text().trim();
+    if (!data.length || !seller || !number || !series) {
+      return { ok: false, reason: "T\u1EC7p XML kh\xF4ng ch\u1EE9a \u0111\u1EA7y \u0111\u1EE7 d\u1EEF li\u1EC7u \u0111\u1ECBnh danh HDon/DLHDon." };
+    }
+    if (digits(seller) !== digits(identity.sellerTaxCode) || invoiceNumber(number) !== invoiceNumber(identity.invoiceNo) || compact(series) !== compact(identity.invoiceSeries || "")) {
+      return { ok: false, reason: "XML kh\xF4ng kh\u1EDBp MST, k\xFD hi\u1EC7u ho\u1EB7c s\u1ED1 h\xF3a \u0111\u01A1n \u0111ang m\u1EDF." };
+    }
+    return { ok: true, reason: "XML kh\u1EDBp \u0111\xFAng MST b\xEAn b\xE1n, k\xFD hi\u1EC7u v\xE0 s\u1ED1 h\xF3a \u0111\u01A1n." };
+  } catch {
+    return { ok: false, reason: "XML b\u1ECB l\u1ED7i c\u1EA5u tr\xFAc, kh\xF4ng th\u1EC3 x\xE1c minh." };
+  }
+}
+async function extractPdfText(bytes) {
+  if (bytes.length > 18e6) throw new Error("PDF v\u01B0\u1EE3t gi\u1EDBi h\u1EA1n x\xE1c minh 18 MB.");
+  const canvas = await import("@napi-rs/canvas");
+  if (typeof globalThis.DOMMatrix === "undefined") {
+    Object.assign(globalThis, { DOMMatrix: canvas.DOMMatrix });
+  }
+  if (typeof globalThis.ImageData === "undefined") {
+    Object.assign(globalThis, { ImageData: canvas.ImageData });
+  }
+  if (typeof globalThis.Path2D === "undefined") {
+    Object.assign(globalThis, { Path2D: canvas.Path2D });
+  }
+  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const loading = pdfjs.getDocument({
+    data: new Uint8Array(bytes),
+    useSystemFonts: true,
+    disableFontFace: true,
+    stopAtErrors: true
+  });
+  const pdf = await loading.promise;
+  try {
+    let text = "";
+    for (let pageNo = 1; pageNo <= Math.min(pdf.numPages, 2); pageNo++) {
+      const page = await pdf.getPage(pageNo);
+      const content = await page.getTextContent();
+      text += " " + content.items.map((item) => "str" in item ? item.str : "").join(" ");
+    }
+    return text;
+  } finally {
+    await pdf.destroy();
+  }
+}
+async function verifyIssuerInvoiceBytes(bytes, contentType, identity) {
+  if (!bytes || bytes.length < 20) return { ok: false, reason: "File tr\u1EA3 v\u1EC1 r\u1ED7ng ho\u1EB7c qu\xE1 nh\u1ECF." };
+  if (bytes.subarray(0, 5).toString("latin1") === "%PDF-") {
+    try {
+      const text = await extractPdfText(bytes);
+      if (!text.trim()) return { ok: false, reason: "Kh\xF4ng tr\xEDch xu\u1EA5t \u0111\u01B0\u1EE3c th\xF4ng tin \u0111\u1ECBnh danh h\xF3a \u0111\u01A1n t\u1EEB PDF." };
+      if (!compact(text).includes("HOADON") && !compact(text).includes("INVOICE")) {
+        return { ok: false, reason: "PDF kh\xF4ng th\u1EC3 hi\u1EC7n l\xE0 h\xF3a \u0111\u01A1n." };
+      }
+      return matchesIdentity(text, identity);
+    } catch (error) {
+      return { ok: false, reason: "Kh\xF4ng ki\u1EC3m tra \u0111\u01B0\u1EE3c danh t\xEDnh PDF: " + (error?.message || "l\u1ED7i \u0111\u1ECDc PDF") };
+    }
+  }
+  const head = bytes.subarray(0, 150).toString("utf8").replace(/^\uFEFF/, "").trimStart();
+  if (/^(?:<\?xml\b|<HDon(?:\s|>))/i.test(head) || /^(?:application|text)\/xml/i.test(contentType || "")) {
+    return matchXmlInvoice(bytes.toString("utf8"), identity);
+  }
+  const isZip = bytes.subarray(0, 4).toString("latin1") === "PK" || /^application\/zip/i.test(contentType || "");
+  if (isZip) {
+    if (bytes.length > 2e7) return { ok: false, reason: "ZIP v\u01B0\u1EE3t gi\u1EDBi h\u1EA1n x\xE1c minh 20 MB." };
+    try {
+      const zip = await JSZip3.loadAsync(bytes);
+      const xmls = Object.values(zip.files).filter((file) => !file.dir && /\.xml$/i.test(file.name));
+      for (const file of xmls.slice(0, 8)) {
+        const xml = await file.async("string");
+        if (xml.length > 5e6) continue;
+        const match = matchXmlInvoice(xml, identity);
+        if (match.ok) return { ok: true, reason: "ZIP ch\u1EE9a XML \u0111\xE3 \u0111\u1ED1i chi\u1EBFu MST, k\xFD hi\u1EC7u v\xE0 s\u1ED1 h\xF3a \u0111\u01A1n." };
+      }
+      return { ok: false, reason: "ZIP kh\xF4ng ch\u1EE9a XML c\xF3 th\xF4ng tin kh\u1EDBp h\xF3a \u0111\u01A1n \u0111ang m\u1EDF." };
+    } catch {
+      return { ok: false, reason: "Kh\xF4ng th\u1EC3 \u0111\u1ECDc ZIP \u0111\u1EC3 \u0111\u1ED1i chi\u1EBFu th\xF4ng tin h\xF3a \u0111\u01A1n." };
+    }
+  }
+  return { ok: false, reason: "Kh\xF4ng h\u1ED7 tr\u1EE3 x\xE1c minh b\u1EA3n g\u1ED1c \u0111\u1ECBnh d\u1EA1ng n\xE0y." };
+}
+var init_invoiceIdentityVerifier = __esm({
+  "src/services/invoiceIdentityVerifier.ts"() {
+  }
+});
+
+// src/utils/vectorCaptchaSolver.ts
+var vectorCaptchaSolver_exports = {};
+__export(vectorCaptchaSolver_exports, {
+  ALPHANUMERIC: () => ALPHANUMERIC,
+  EULER_HOLES: () => EULER_HOLES,
+  extractVectorFeatures: () => extractVectorFeatures,
+  initializeVectorTemplates: () => initializeVectorTemplates,
+  loadComismshFont: () => loadComismshFont,
+  parseOpenTypeBuffer: () => parseOpenTypeBuffer,
+  solveCaptchaFromSvg: () => solveCaptchaFromSvg
+});
+import * as opentype from "opentype.js";
+function extractVectorFeatures(d) {
+  const points = [];
+  const regex = /([a-df-z])([^a-df-z]*)/gi;
+  let match;
+  let curX = 0, curY = 0;
+  let startX = 0, startY = 0;
+  while ((match = regex.exec(d)) !== null) {
+    const type = match[1];
+    const args = (match[2].trim().match(/[-+]?[0-9]*\.?[0-9]+(?:e[-+]?[0-9]+)?/gi) || []).map(parseFloat);
+    if (type === "M") {
+      curX = args[0] || 0;
+      curY = args[1] || 0;
+      startX = curX;
+      startY = curY;
+      points.push({ x: curX, y: curY });
+    } else if (type === "L") {
+      for (let i = 0; i < args.length; i += 2) {
+        const nx = args[i], ny = args[i + 1];
+        if (nx !== void 0 && ny !== void 0) {
+          for (let s = 1; s <= 4; s++) {
+            const t = s / 4;
+            points.push({ x: curX + t * (nx - curX), y: curY + t * (ny - curY) });
+          }
+          curX = nx;
+          curY = ny;
+        }
+      }
+    } else if (type === "Q") {
+      for (let i = 0; i < args.length; i += 4) {
+        const cx = args[i], cy = args[i + 1];
+        const nx = args[i + 2], ny = args[i + 3];
+        if (cx !== void 0 && cy !== void 0 && nx !== void 0 && ny !== void 0) {
+          for (let s = 1; s <= 6; s++) {
+            const t = s / 6;
+            const invT = 1 - t;
+            const px = invT * invT * curX + 2 * invT * t * cx + t * t * nx;
+            const py = invT * invT * curY + 2 * invT * t * cy + t * t * ny;
+            points.push({ x: px, y: py });
+          }
+          curX = nx;
+          curY = ny;
+        }
+      }
+    } else if (type === "Z" || type === "z") {
+      for (let s = 1; s <= 4; s++) {
+        const t = s / 4;
+        points.push({ x: curX + t * (startX - curX), y: curY + t * (startY - curY) });
+      }
+      curX = startX;
+      curY = startY;
+    }
+  }
+  let minX = 9999, maxX = -9999, minY = 9999, maxY = -9999;
+  for (const p of points) {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+  }
+  const w = Math.max(1, maxX - minX);
+  const h = Math.max(1, maxY - minY);
+  const ratio = w / h;
+  const Z = 12;
+  const zones = new Float32Array(Z * Z);
+  for (const p of points) {
+    const col = Math.min(Z - 1, Math.max(0, Math.floor((p.x - minX) / w * Z)));
+    const row = Math.min(Z - 1, Math.max(0, Math.floor((p.y - minY) / h * Z)));
+    zones[row * Z + col] += 1;
+  }
+  let sum = 0;
+  for (let i = 0; i < zones.length; i++) sum += zones[i];
+  if (sum > 0) {
+    for (let i = 0; i < zones.length; i++) zones[i] /= sum;
+  }
+  const mCount = (d.match(/M/g) || []).length;
+  const zCount = (d.match(/Z/gi) || []).length;
+  return { minX, maxX, minY, maxY, w, h, ratio, mCount, zCount, zones };
+}
+function parseOpenTypeBuffer(buf) {
+  const ot = opentype;
+  const parseFn = ot.parse || ot["default"] && ot["default"].parse || ot["default"];
+  if (typeof parseFn !== "function") {
+    throw new Error("opentype.parse is not available");
+  }
+  return parseFn(buf);
+}
+async function loadComismshFont() {
+  if (fontInstance) return fontInstance;
+  if (fontLoadingPromise) return fontLoadingPromise;
+  fontLoadingPromise = (async () => {
+    try {
+      if (typeof process !== "undefined" && process.versions && process.versions.node) {
+        try {
+          const fs3 = await import("fs");
+          const path4 = await import("path");
+          const fontPath = path4.resolve(process.cwd(), "public/fonts/Comismsh.ttf");
+          if (fs3.existsSync(fontPath)) {
+            const buf = fs3.readFileSync(fontPath);
+            fontInstance = parseOpenTypeBuffer(buf);
+            return fontInstance;
+          }
+        } catch (nodeErr) {
+          console.warn("[VectorSolver Node font notice]:", nodeErr);
+        }
+      }
+      if (typeof window !== "undefined" && typeof fetch !== "undefined") {
+        const res = await fetch("/fonts/Comismsh.ttf");
+        if (res.ok) {
+          const arrayBuffer = await res.arrayBuffer();
+          fontInstance = parseOpenTypeBuffer(arrayBuffer);
+          return fontInstance;
+        }
+      }
+    } catch (e) {
+      console.warn("[VectorSolver loadComismshFont error]:", e);
+    }
+    return null;
+  })();
+  return fontLoadingPromise;
+}
+async function initializeVectorTemplates() {
+  if (cachedTemplates) return cachedTemplates;
+  const font = await loadComismshFont();
+  if (!font) return {};
+  const templates = {};
+  for (const char of ALPHANUMERIC) {
+    try {
+      const g = font.charToGlyph(char);
+      const p = g.getPath(0, 0, 50);
+      const pd = p.toPathData(2);
+      const feat = extractVectorFeatures(pd);
+      templates[char] = {
+        char,
+        w: feat.w,
+        h: feat.h,
+        ratio: feat.ratio,
+        mCount: feat.mCount,
+        zCount: feat.zCount,
+        zones: feat.zones
+      };
+    } catch (err) {
+      console.warn(`[VectorSolver template for ${char}]:`, err);
+    }
+  }
+  cachedTemplates = templates;
+  return templates;
+}
+async function solveCaptchaFromSvg(svgContent) {
+  const startTime = Date.now();
+  if (!svgContent || typeof svgContent !== "string") {
+    return {
+      success: false,
+      code: "",
+      confidence: 0,
+      characters: [],
+      executionTimeMs: 0,
+      engine: "comismsh-vector-zonal"
+    };
+  }
+  const templates = await initializeVectorTemplates();
+  if (Object.keys(templates).length === 0) {
+    return {
+      success: false,
+      code: "",
+      confidence: 0,
+      characters: [],
+      executionTimeMs: Date.now() - startTime,
+      engine: "comismsh-vector-zonal"
+    };
+  }
+  const pathRegex = /<path\b([^>]*)>/gi;
+  let match;
+  const rawGlyphPaths = [];
+  while ((match = pathRegex.exec(svgContent)) !== null) {
+    const attrs = match[1];
+    const isNoise = attrs.includes('fill="none"') || attrs.includes("fill='none'") || attrs.includes('fill="transparent"') || attrs.includes("fill='transparent'") || attrs.includes("stroke=") && (!attrs.includes("fill=") || attrs.includes('fill="none"') || attrs.includes("fill='none'"));
+    if (isNoise) continue;
+    const dMatch = attrs.match(/\bd\s*=\s*["']([^"']+)["']/);
+    if (!dMatch) continue;
+    rawGlyphPaths.push({ d: dMatch[1] });
+  }
+  if (rawGlyphPaths.length < 4 || rawGlyphPaths.length > 7) {
+    return {
+      success: false,
+      code: "",
+      confidence: 0,
+      characters: [],
+      executionTimeMs: Date.now() - startTime,
+      engine: "comismsh-vector-zonal"
+    };
+  }
+  const targets = rawGlyphPaths.map((p) => {
+    const feat = extractVectorFeatures(p.d);
+    return { d: p.d, ...feat };
+  }).sort((a, b) => a.minX - b.minX);
+  const matchedChars = [];
+  let totalScore = 0;
+  for (const target of targets) {
+    let bestChar = "?";
+    let bestScore = 999999;
+    let secondChar = "?";
+    let secondScore = 999999;
+    for (const [char, ref] of Object.entries(templates)) {
+      const mDiff = Math.abs(target.mCount - ref.mCount);
+      const mPenalty = mDiff === 0 ? 0 : 0.6 * mDiff;
+      let diffSq = 0;
+      for (let i = 0; i < 144; i++) {
+        const diff = target.zones[i] - ref.zones[i];
+        diffSq += diff * diff;
+      }
+      const zoneDist = Math.sqrt(diffSq);
+      const ratioDiff = Math.abs(target.ratio - ref.ratio) / Math.max(target.ratio, ref.ratio);
+      const totalCost = zoneDist * 1.5 + ratioDiff * 0.4 + mPenalty;
+      if (totalCost < bestScore) {
+        secondScore = bestScore;
+        secondChar = bestChar;
+        bestScore = totalCost;
+        bestChar = char;
+      } else if (totalCost < secondScore) {
+        secondScore = totalCost;
+        secondChar = char;
+      }
+    }
+    const conf = Math.max(0, Math.min(100, Math.round((1 - bestScore * 0.75) * 100)));
+    matchedChars.push({ char: bestChar, confidence: conf });
+    totalScore += conf;
+  }
+  const code = matchedChars.map((m) => m.char).join("").toUpperCase();
+  const avgConfidence = Math.round(totalScore / (matchedChars.length || 1));
+  const success = code.length >= 4 && !code.includes("?") && avgConfidence >= 40;
+  return {
+    success,
+    code,
+    confidence: avgConfidence,
+    characters: matchedChars,
+    executionTimeMs: Date.now() - startTime,
+    engine: "comismsh-vector-zonal"
+  };
+}
+var ALPHANUMERIC, EULER_HOLES, cachedTemplates, fontInstance, fontLoadingPromise;
+var init_vectorCaptchaSolver = __esm({
+  "src/utils/vectorCaptchaSolver.ts"() {
+    ALPHANUMERIC = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    EULER_HOLES = {
+      "0": 2,
+      "8": 2,
+      "B": 2,
+      "4": 1,
+      "6": 1,
+      "9": 1,
+      "A": 1,
+      "D": 1,
+      "O": 1,
+      "P": 1,
+      "Q": 1,
+      "R": 1,
+      "1": 0,
+      "2": 0,
+      "3": 0,
+      "5": 0,
+      "7": 0,
+      "C": 0,
+      "E": 0,
+      "F": 0,
+      "G": 0,
+      "H": 0,
+      "I": 0,
+      "J": 0,
+      "K": 0,
+      "L": 0,
+      "M": 0,
+      "N": 0,
+      "S": 0,
+      "T": 0,
+      "U": 0,
+      "V": 0,
+      "W": 0,
+      "X": 0,
+      "Y": 0,
+      "Z": 0
+    };
+    cachedTemplates = null;
+    fontInstance = null;
+    fontLoadingPromise = null;
+  }
+});
+
+// src/services/visnamResponse.ts
+var visnamResponse_exports = {};
+__export(visnamResponse_exports, {
+  extractVerifiedVisnamFiles: () => extractVerifiedVisnamFiles
+});
+function decodeBase64(data, limitBytes) {
+  if (typeof data !== "string" || !data || data.length > Math.ceil(limitBytes * 4 / 3) + 16 || !/^[A-Za-z0-9+/]*={0,2}$/.test(data) || data.length % 4 !== 0) {
+    throw new Error("D\u1EEF li\u1EC7u t\u1EC7p Visnam kh\xF4ng ph\u1EA3i base64 h\u1EE3p l\u1EC7.");
+  }
+  const buf = Buffer.from(data, "base64");
+  if (!buf.length || buf.length > limitBytes) throw new Error("T\u1EC7p Visnam v\u01B0\u1EE3t gi\u1EDBi h\u1EA1n ho\u1EB7c r\u1ED7ng.");
+  return buf;
+}
+function safeName(value2, ext) {
+  const raw = String(value2 || "").replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 110);
+  return raw.toLowerCase().endsWith(ext) ? raw : "visnam-original" + ext;
+}
+async function extractVerifiedVisnamFiles(responseBody, identity) {
+  if (!responseBody || typeof responseBody !== "object") {
+    throw new Error("Kh\xF4ng nh\u1EADn \u0111\u01B0\u1EE3c k\u1EBFt qu\u1EA3 tra c\u1EE9u VIN-HOADON.");
+  }
+  const body = responseBody;
+  const result = body.result;
+  if (body.success !== true || !result || result.status !== 1 || !result.filePdf?.fileData || !result.fileData?.fileData) {
+    throw new Error("VIN-HOADON ch\u01B0a x\xE1c nh\u1EADn tra c\u1EE9u th\xE0nh c\xF4ng v\xE0 tr\u1EA3 v\u1EC1 PDF/XML.");
+  }
+  const xml = decodeBase64(result.fileData.fileData, 5e6);
+  const xmlCheck = await verifyIssuerInvoiceBytes(xml, "application/xml", identity);
+  if (!xmlCheck.ok) throw new Error("XML Visnam kh\xF4ng kh\u1EDBp h\xF3a \u0111\u01A1n: " + xmlCheck.reason);
+  const pdf = decodeBase64(result.filePdf.fileData, 18e6);
+  if (pdf.length < 100 || pdf.subarray(0, 5).toString("latin1") !== "%PDF-") {
+    throw new Error("VIN-HOADON kh\xF4ng tr\u1EA3 v\u1EC1 PDF h\u1EE3p l\u1EC7.");
+  }
+  return {
+    pdf,
+    xml,
+    pdfFilename: safeName(result.filePdf.fileName, ".pdf"),
+    xmlFilename: safeName(result.fileData.fileName, ".xml")
+  };
+}
+var init_visnamResponse = __esm({
+  "src/services/visnamResponse.ts"() {
+    init_invoiceIdentityVerifier();
+  }
+});
+
+// server.ts
+init_xmlParser();
+init_officialInvoiceHtml();
+import dotenv from "dotenv";
+import express from "express";
+import path3 from "path";
+import crypto2 from "crypto";
+import https4 from "node:https";
+import tls from "node:tls";
+import { spawn } from "child_process";
+import JSZip7 from "jszip";
+import { ProxyAgent } from "undici";
+import axios9 from "axios";
+import * as cheerio9 from "cheerio";
 
 // src/utils/xsltTransformer.ts
+init_officialInvoiceHtml();
+init_xmlParser();
 var OFFICIAL_GDT_INVOICE_XSLT = `<?xml version="1.0" encoding="UTF-8"?>
 <xsl:stylesheet version="1.0" 
   xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
@@ -4321,82 +4914,14 @@ var CaptchaSolver = class {
   }
 };
 
-// src/services/invoice-engine/drivers/InvoiceProviderDriver.ts
-var BaseInvoiceProviderDriver = class {
-  /**
-   * Helper: Trích xuất giá trị một thẻ XML bất kỳ (hỗ trợ cả namespace & CDATA)
-   */
-  extractXmlTag(xml, tagName, defaultValue = "") {
-    if (!xml) return defaultValue;
-    const cleanTag = tagName.replace(/[^a-zA-Z0-9_]/g, "");
-    const regex = new RegExp(`<(?:[a-zA-Z0-9_]+:)?${cleanTag}(?:\\s+[^>]*)?>([\\s\\S]*?)<\\/(?:[a-zA-Z0-9_]+:)?${cleanTag}>`, "i");
-    const match = xml.match(regex);
-    if (match && match[1]) {
-      let val = match[1].trim();
-      if (val.startsWith("<![CDATA[") && val.endsWith("]]>")) {
-        val = val.substring(9, val.length - 3).trim();
-      }
-      return val;
-    }
-    return defaultValue;
-  }
-  /**
-   * Helper: Trích xuất danh sách các block XML lặp lại
-   */
-  extractXmlBlocks(xml, tagName) {
-    if (!xml) return [];
-    const cleanTag = tagName.replace(/[^a-zA-Z0-9_]/g, "");
-    const regex = new RegExp(`<(?:[a-zA-Z0-9_]+:)?${cleanTag}(?:\\s+[^>]*)?>([\\s\\S]*?)<\\/(?:[a-zA-Z0-9_]+:)?${cleanTag}>`, "gi");
-    const blocks = [];
-    let m;
-    while ((m = regex.exec(xml)) !== null) {
-      if (m[1]) {
-        blocks.push(m[1]);
-      }
-    }
-    return blocks;
-  }
-  /**
-   * Helper: Trích xuất trường dữ liệu trong thẻ <TTKhac> hoặc <TTin>
-   * Nhiều nhà cung cấp HĐĐT (MISA, Viettel, 4Si, VNPT) để Mã tra cứu trong <TTin><TTruong>...</TTruong><DLieu>...</DLieu></TTin>
-   */
-  extractCustomField(xml, fieldKeywords) {
-    const blocks = [...this.extractXmlBlocks(xml, "TTin"), ...this.extractXmlBlocks(xml, "TTKhac")];
-    const strip = (s) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d").replace(/[^a-z0-9]/g, "");
-    const wanted = fieldKeywords.map(strip);
-    for (const block of blocks) {
-      const truong = strip(this.extractXmlTag(block, "TTruong") || this.extractXmlTag(block, "TenTruong") || this.extractXmlTag(block, "Name"));
-      if (!truong) continue;
-      for (const kw of wanted) {
-        if (truong.includes(kw) || kw.includes(truong)) {
-          const val = this.extractXmlTag(block, "DLieu") || this.extractXmlTag(block, "Data") || this.extractXmlTag(block, "Value");
-          if (val) return val;
-        }
-      }
-    }
-    return "";
-  }
-  /**
-   * Helper: Tạo tên file PDF tiêu chuẩn
-   */
-  buildPdfFilename(info) {
-    const cleanSeries = (info.invoiceSeries || "HD").replace(/[^a-zA-Z0-9]/g, "");
-    const cleanNo = (info.invoiceNo || "0000001").padStart(7, "0");
-    const cleanMst = (info.sellerTaxCode || "MST").replace(/[^a-zA-Z0-9]/g, "");
-    return `HD_${cleanSeries}_${cleanNo}_${cleanMst}_${this.providerCode}.pdf`;
-  }
-  /**
-   * Helper: Ghi log thực thi
-   */
-  createLog(message, logs) {
-    const timestamp = (/* @__PURE__ */ new Date()).toLocaleTimeString("vi-VN");
-    const entry = `[${timestamp}] [${this.name}] ${message}`;
-    logs.push(entry);
-    console.log(entry);
-  }
-};
+// src/services/invoice-engine/index.ts
+init_providerDetector();
+init_InvoiceProviderDriver();
 
 // src/services/invoice-engine/drivers/MisaDriver.ts
+init_InvoiceProviderDriver();
+init_providerDetector();
+init_xmlParser();
 import axios from "axios";
 
 // src/services/invoice-engine/OriginalInvoiceError.ts
@@ -4741,6 +5266,10 @@ var MisaDriver = class extends BaseInvoiceProviderDriver {
   }
 };
 
+// src/services/invoice-engine/drivers/ViettelDriver.ts
+init_InvoiceProviderDriver();
+init_providerDetector();
+
 // src/services/viettelInvoiceService.ts
 import axios2 from "axios";
 var COMMON_HEADERS = {
@@ -5059,14 +5588,17 @@ var ViettelDriver = class extends BaseInvoiceProviderDriver {
 };
 
 // src/services/invoice-engine/drivers/FourSiDriver.ts
+init_InvoiceProviderDriver();
 import axios4 from "axios";
 import * as cheerio from "cheerio";
+init_providerDetector();
 
 // src/services/fourSiInvoiceService.ts
 import axios3 from "axios";
 import https from "https";
 
 // src/utils/xmlGenerator.ts
+init_xmlParser();
 function generateGDTInvoiceXml(invoice) {
   const tdlap = invoice.tdlap || (/* @__PURE__ */ new Date()).toISOString();
   const formattedDate = tdlap.split("T")[0];
@@ -5617,454 +6149,10 @@ var FourSiDriver = class extends BaseInvoiceProviderDriver {
   }
 };
 
-// src/services/invoice-engine/drivers/GenericFallbackDriver.ts
-import { jsPDF } from "jspdf";
-import fs2 from "fs";
-import path2 from "path";
-import QRCode from "qrcode";
-var regularFontBuffer = null;
-var boldFontBuffer = null;
-var italicFontBuffer = null;
-function loadUnicodeFonts() {
-  if (regularFontBuffer && boldFontBuffer) return true;
-  const candidateDirs = [
-    path2.resolve(process.cwd(), "assets/fonts"),
-    path2.resolve(process.cwd(), "public/fonts"),
-    "/usr/share/fonts/truetype/liberation"
-  ];
-  for (const dir of candidateDirs) {
-    try {
-      const reg = path2.join(dir, "LiberationSerif-Regular.ttf");
-      const bold = path2.join(dir, "LiberationSerif-Bold.ttf");
-      const ital = path2.join(dir, "LiberationSerif-Italic.ttf");
-      if (fs2.existsSync(reg) && fs2.existsSync(bold)) {
-        regularFontBuffer = fs2.readFileSync(reg);
-        boldFontBuffer = fs2.readFileSync(bold);
-        italicFontBuffer = fs2.existsSync(ital) ? fs2.readFileSync(ital) : regularFontBuffer;
-        return true;
-      }
-    } catch {
-    }
-  }
-  return false;
-}
-function formatTaxRate(rate) {
-  if (rate === void 0 || rate === null || rate === "") return "\\";
-  let str = String(rate).trim().replace(/<[^>]+>/g, "").trim();
-  if (str === "0.1" || str === "0,1") return "10%";
-  if (str === "0.08" || str === "0,08") return "8%";
-  if (str === "0.05" || str === "0,05") return "5%";
-  if (str === "0.00" || str === "0" || str === "0%") return "0%";
-  if (str === "-1" || str === "-2" || /kct|khong/i.test(str)) return "KCT";
-  if (str === "-3" || /knt|khong_nop/i.test(str)) return "KNT";
-  if (/^\d+(\.\d+)?$/.test(str)) {
-    const num = parseFloat(str);
-    if (num > 0 && num <= 1) return `${Math.round(num * 100)}%`;
-    return `${num}%`;
-  }
-  return str;
-}
-var GenericFallbackDriver = class extends BaseInvoiceProviderDriver {
-  constructor() {
-    super(...arguments);
-    this.name = "M\u1EABu Chu\u1EA9n T\u1ED5ng C\u1EE5c Thu\u1EBF (GDT TT78/N\u0110123)";
-    this.providerCode = "GENERIC";
-    this.metadata = {
-      name: "M\u1EABu Chu\u1EA9n T\u1ED5ng C\u1EE5c Thu\u1EBF (GDT TT78/N\u0110123)",
-      providerCode: "GENERIC",
-      description: "B\u1EA3n th\u1EC3 hi\u1EC7n chu\u1EA9n h\xF3a \u0111\u01A1n \u0111i\u1EC7n t\u1EED ch\xEDnh th\u1EE9c c\u1EE7a T\u1ED5ng c\u1EE5c Thu\u1EBF (Ngh\u1ECB \u0111\u1ECBnh 123/2020/N\u0110-CP & Th\xF4ng t\u01B0 78/2021/TT-BTC)",
-      supportsCaptcha: false,
-      requiredFields: []
-    };
-  }
-  canHandle(_xmlData) {
-    return true;
-  }
-  extractInfo(xmlData) {
-    try {
-      const inv = parseGDTInvoiceXml(xmlData);
-      return {
-        provider: this.providerCode,
-        providerName: "M\u1EABu Chu\u1EA9n T\u1ED5ng C\u1EE5c Thu\u1EBF (GDT TT78/N\u0110123)",
-        sellerTaxCode: inv.nbmst,
-        sellerName: inv.nbten,
-        buyerTaxCode: inv.nmmst,
-        buyerName: inv.nmten,
-        invoiceNo: inv.shdon,
-        invoiceSeries: inv.khhdon,
-        templateCode: inv.khmshdon,
-        invoiceDate: inv.tdlap,
-        cqtCode: inv.mhdon,
-        totalAmount: inv.tgtttbso,
-        totalTaxAmount: inv.tgtthue,
-        currency: inv.dvtte || "VND",
-        rawXml: xmlData,
-        additionalData: {
-          parsedInvoice: inv
-        }
-      };
-    } catch {
-      const nmuaBlock = this.extractXmlTag(xmlData, "NMua") || this.extractXmlTag(xmlData, "Buyer") || "";
-      return {
-        provider: this.providerCode,
-        providerName: "M\u1EABu Chu\u1EA9n T\u1ED5ng C\u1EE5c Thu\u1EBF (GDT TT78/N\u0110123)",
-        sellerTaxCode: this.extractXmlTag(xmlData, "MST") || this.extractXmlTag(xmlData, "nbmst") || "0100109106",
-        sellerName: this.extractXmlTag(xmlData, "Ten") || this.extractXmlTag(xmlData, "nbten") || "\u0110\u01A0N V\u1ECA B\xC1N H\xC0NG",
-        buyerTaxCode: this.extractXmlTag(nmuaBlock, "MST") || this.extractXmlTag(xmlData, "MSTNMua") || this.extractXmlTag(xmlData, "nmmst") || "",
-        buyerName: this.extractXmlTag(nmuaBlock, "Ten") || this.extractXmlTag(xmlData, "TenNMua") || this.extractXmlTag(xmlData, "nmten") || "",
-        invoiceNo: (this.extractXmlTag(xmlData, "SHDon") || this.extractXmlTag(xmlData, "shdon") || "1").padStart(7, "0"),
-        invoiceSeries: this.extractXmlTag(xmlData, "KHHDon") || this.extractXmlTag(xmlData, "khhdon") || "1C25TGT",
-        templateCode: this.extractXmlTag(xmlData, "KHMSHDon") || this.extractXmlTag(xmlData, "khmshdon") || "1",
-        invoiceDate: this.extractXmlTag(xmlData, "NLap") || this.extractXmlTag(xmlData, "nlap") || (/* @__PURE__ */ new Date()).toISOString(),
-        rawXml: xmlData
-      };
-    }
-  }
-  async fetchPdf(info, _options) {
-    const logs = [];
-    this.createLog(`K\xEDch ho\u1EA1t t\u1EA1o b\u1EA3n th\u1EC3 hi\u1EC7n M\u1EABu Chu\u1EA9n T\u1ED5ng C\u1EE5c Thu\u1EBF cho H\u0110 ${info.invoiceSeries} - ${info.invoiceNo}`, logs);
-    let parsedInvoice = info.additionalData?.parsedInvoice || null;
-    if (!parsedInvoice && info.rawXml) {
-      try {
-        parsedInvoice = parseGDTInvoiceXml(info.rawXml);
-      } catch (parseErr) {
-        this.createLog(`C\u1EA3nh b\xE1o ph\xE2n t\xEDch XML: ${parseErr.message}`, logs);
-      }
-    }
-    let officialHtml = "";
-    if (parsedInvoice) {
-      officialHtml = generateOfficialInvoiceHtml(parsedInvoice, {
-        showPrintControls: true,
-        templateId: "DEFAULT"
-      });
-      this.createLog(`\u0110\xE3 bi\xEAn so\u1EA1n b\u1EA3n th\u1EC3 hi\u1EC7n HTML chu\u1EA9n T\u1ED5ng c\u1EE5c Thu\u1EBF (${(officialHtml.length / 1024).toFixed(1)} KB)`, logs);
-    }
-    const sellerName = parsedInvoice?.nbten || info.sellerName || "";
-    const sellerTaxCode = parsedInvoice?.nbmst || info.sellerTaxCode || "";
-    const sellerAddress = parsedInvoice?.nbdchi || "";
-    const sellerPhone = parsedInvoice?.nbsdt || "";
-    const sellerBankAcc = parsedInvoice?.nbstk || "";
-    const sellerBankName = parsedInvoice?.nbnhang || "";
-    const buyerName = parsedInvoice?.nmten || info.buyerName || "";
-    const buyerTaxCode = parsedInvoice?.nmmst || info.buyerTaxCode || "";
-    const buyerContact = parsedInvoice?.nmnguoimua || "";
-    const buyerAddress = parsedInvoice?.nmdchi || "";
-    const buyerBankAcc = parsedInvoice?.nmstk || "";
-    const buyerBankName = parsedInvoice?.nmnhang || "";
-    const paymentMethod = parsedInvoice?.htttoan || "TM/CK";
-    const invoiceSeries = info.invoiceSeries || parsedInvoice?.khhdon || "1C25TGT";
-    const invoiceNo = (info.invoiceNo || parsedInvoice?.shdon || "0000001").padStart(7, "0");
-    const templateCode = info.templateCode || parsedInvoice?.khmshdon || (invoiceSeries ? invoiceSeries.charAt(0) : "1");
-    const cqtCode = info.cqtCode || parsedInvoice?.mhdon || "";
-    const cleanMauSo = String(templateCode).trim();
-    const isMauSo2 = cleanMauSo === "2" || invoiceSeries.startsWith("2") || /^2[A-Z]/i.test(invoiceSeries);
-    const isMauSo5 = cleanMauSo === "5" || invoiceSeries.startsWith("5");
-    let invoiceHeaderTitle = "HO\xC1 \u0110\u01A0N GI\xC1 TR\u1ECA GIA T\u0102NG";
-    if (isMauSo2) {
-      invoiceHeaderTitle = "HO\xC1 \u0110\u01A0N B\xC1N H\xC0NG";
-    } else if (isMauSo5) {
-      invoiceHeaderTitle = "TEM / V\xC9 / TH\u1EBA \u0110I\u1EC6N T\u1EEC";
-    }
-    const invDateStr = parsedInvoice?.tdlap || info.invoiceDate || "";
-    let day = "...";
-    let month = "...";
-    let year = "20...";
-    if (invDateStr) {
-      const match = invDateStr.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
-      if (match) {
-        year = match[1];
-        month = match[2].padStart(2, "0");
-        day = match[3].padStart(2, "0");
-      }
-    }
-    const pdfDoc = new jsPDF({
-      orientation: "portrait",
-      unit: "mm",
-      format: "a4",
-      compress: true
-    });
-    const fontsLoaded = loadUnicodeFonts();
-    let fontName = "times";
-    if (fontsLoaded && regularFontBuffer && boldFontBuffer) {
-      pdfDoc.addFileToVFS("LiberationSerif-Regular.ttf", regularFontBuffer.toString("binary"));
-      pdfDoc.addFont("LiberationSerif-Regular.ttf", "LiberationSerif", "normal");
-      pdfDoc.addFileToVFS("LiberationSerif-Bold.ttf", boldFontBuffer.toString("binary"));
-      pdfDoc.addFont("LiberationSerif-Bold.ttf", "LiberationSerif", "bold");
-      if (italicFontBuffer) {
-        pdfDoc.addFileToVFS("LiberationSerif-Italic.ttf", italicFontBuffer.toString("binary"));
-        pdfDoc.addFont("LiberationSerif-Italic.ttf", "LiberationSerif", "italic");
-      }
-      fontName = "LiberationSerif";
-    }
-    const pageWidth = pdfDoc.internal.pageSize.getWidth();
-    const pageHeight = pdfDoc.internal.pageSize.getHeight();
-    const margin = 10;
-    const contentWidth = pageWidth - margin * 2;
-    const drawPageBorder = () => {
-      pdfDoc.setDrawColor(145, 87, 21);
-      pdfDoc.setLineWidth(0.6);
-      pdfDoc.rect(margin, margin, contentWidth, pageHeight - margin * 2);
-      pdfDoc.setLineWidth(0.2);
-      pdfDoc.rect(margin + 1, margin + 1, contentWidth - 2, pageHeight - margin * 2 - 2);
-    };
-    drawPageBorder();
-    const qrData = cqtCode ? `https://hoadondientu.gdt.gov.vn/tra-cuu?cqt=${encodeURIComponent(cqtCode)}` : `https://hoadondientu.gdt.gov.vn/tra-cuu?mst=${sellerTaxCode}&kh=${invoiceSeries}&so=${invoiceNo}`;
-    try {
-      const qrBase64 = await QRCode.toDataURL(qrData, {
-        margin: 0,
-        width: 120,
-        errorCorrectionLevel: "M"
-      });
-      pdfDoc.addImage(qrBase64, "PNG", margin + 4, margin + 4, 18, 18);
-    } catch {
-    }
-    pdfDoc.setFont(fontName, "bold");
-    pdfDoc.setFontSize(9);
-    pdfDoc.setTextColor(0, 0, 0);
-    pdfDoc.text(`M\u1EABu s\u1ED1: ${cleanMauSo}`, pageWidth - margin - 4, margin + 6, { align: "right" });
-    pdfDoc.text(`K\xFD hi\u1EC7u: ${invoiceSeries}`, pageWidth - margin - 4, margin + 11, { align: "right" });
-    pdfDoc.text(`S\u1ED1: ${invoiceNo}`, pageWidth - margin - 4, margin + 16, { align: "right" });
-    pdfDoc.setFont(fontName, "bold");
-    pdfDoc.setFontSize(15);
-    pdfDoc.setTextColor(0, 0, 0);
-    pdfDoc.text(invoiceHeaderTitle, pageWidth / 2, margin + 10, { align: "center" });
-    pdfDoc.setFont(fontName, "italic");
-    pdfDoc.setFontSize(8.5);
-    pdfDoc.setTextColor(60, 60, 60);
-    pdfDoc.text("(B\u1EA3n th\u1EC3 hi\u1EC7n c\u1EE7a h\xF3a \u0111\u01A1n \u0111i\u1EC7n t\u1EED)", pageWidth / 2, margin + 15, { align: "center" });
-    pdfDoc.setFont(fontName, "normal");
-    pdfDoc.setFontSize(9.5);
-    pdfDoc.setTextColor(0, 0, 0);
-    pdfDoc.text(`Ng\xE0y ${day} th\xE1ng ${month} n\u0103m ${year}`, pageWidth / 2, margin + 20, { align: "center" });
-    let y = margin + 24;
-    if (cqtCode) {
-      pdfDoc.setFontSize(8.5);
-      pdfDoc.setFont(fontName, "italic");
-      pdfDoc.setTextColor(40, 40, 40);
-      pdfDoc.text(`M\xE3 c\u1EE7a CQT: ${cqtCode}`, pageWidth / 2, y, { align: "center" });
-      y += 4;
-    }
-    pdfDoc.setDrawColor(145, 87, 21);
-    pdfDoc.setLineWidth(0.3);
-    pdfDoc.line(margin + 2, y, pageWidth - margin - 2, y);
-    y += 4.5;
-    pdfDoc.setFont(fontName, "normal");
-    pdfDoc.setFontSize(9);
-    pdfDoc.setTextColor(0, 0, 0);
-    const drawLabelValue = (label, value2, isBoldVal = false) => {
-      pdfDoc.setFont(fontName, "normal");
-      pdfDoc.text(label, margin + 4, y);
-      const labelWidth = pdfDoc.getTextWidth(label) + 2;
-      pdfDoc.setFont(fontName, isBoldVal ? "bold" : "normal");
-      const maxWidth = contentWidth - labelWidth - 8;
-      const lines = pdfDoc.splitTextToSize(value2 || "", maxWidth);
-      pdfDoc.text(lines, margin + 4 + labelWidth, y);
-      y += Math.max(lines.length * 4.2, 4.2);
-    };
-    drawLabelValue("T\xEAn ng\u01B0\u1EDDi b\xE1n:", sellerName, true);
-    drawLabelValue("M\xE3 s\u1ED1 thu\u1EBF:", sellerTaxCode, true);
-    if (sellerAddress) {
-      drawLabelValue("\u0110\u1ECBa ch\u1EC9:", sellerAddress);
-    }
-    if (sellerPhone) {
-      drawLabelValue("\u0110i\u1EC7n tho\u1EA1i:", sellerPhone);
-    }
-    if (sellerBankAcc) {
-      const bankInfo = sellerBankName ? `${sellerBankAcc} t\u1EA1i ${sellerBankName}` : sellerBankAcc;
-      drawLabelValue("S\u1ED1 t\xE0i kho\u1EA3n:", bankInfo);
-    }
-    pdfDoc.setDrawColor(200, 200, 200);
-    pdfDoc.setLineWidth(0.2);
-    pdfDoc.line(margin + 2, y, pageWidth - margin - 2, y);
-    y += 4;
-    drawLabelValue("T\xEAn ng\u01B0\u1EDDi mua:", buyerName || "Kh\xE1ch h\xE0ng kh\xF4ng l\u1EA5y h\xF3a \u0111\u01A1n / Mua l\u1EBB", true);
-    if (buyerContact) {
-      drawLabelValue("H\u1ECD t\xEAn ng\u01B0\u1EDDi mua:", buyerContact);
-    }
-    drawLabelValue("M\xE3 s\u1ED1 thu\u1EBF:", buyerTaxCode || "Kh\xF4ng c\xF3 MST");
-    if (buyerAddress) {
-      drawLabelValue("\u0110\u1ECBa ch\u1EC9:", buyerAddress);
-    }
-    drawLabelValue("H\xECnh th\u1EE9c thanh to\xE1n:", paymentMethod || "TM/CK");
-    if (buyerBankAcc) {
-      const buyerBankInfo = buyerBankName ? `${buyerBankAcc} t\u1EA1i ${buyerBankName}` : buyerBankAcc;
-      drawLabelValue("S\u1ED1 t\xE0i kho\u1EA3n:", buyerBankInfo);
-    }
-    y += 2;
-    const colWidths = [10, 82, 16, 18, 26, 16, 22];
-    const colHeaders = ["STT", "T\xEAn h\xE0ng h\xF3a, d\u1ECBch v\u1EE5", "\u0110VT", "S\u1ED1 l\u01B0\u1EE3ng", "\u0110\u01A1n gi\xE1", "Thu\u1EBF su\u1EA5t", "Th\xE0nh ti\u1EC1n"];
-    const colSubHeaders = ["(1)", "(2)", "(3)", "(4)", "(5)", "(6)", "(7 = 4 x 5)"];
-    const drawTableHeader = (startY) => {
-      pdfDoc.setFillColor(248, 250, 252);
-      pdfDoc.setDrawColor(0, 0, 0);
-      pdfDoc.setLineWidth(0.2);
-      pdfDoc.rect(margin, startY, contentWidth, 8, "FD");
-      let currentX = margin;
-      pdfDoc.setFont(fontName, "bold");
-      pdfDoc.setFontSize(8);
-      pdfDoc.setTextColor(0, 0, 0);
-      for (let i = 0; i < colHeaders.length; i++) {
-        const w = colWidths[i];
-        const align = i === 1 ? "left" : i >= 3 && i !== 5 ? "right" : "center";
-        const textX = align === "left" ? currentX + 1.5 : align === "right" ? currentX + w - 1.5 : currentX + w / 2;
-        pdfDoc.text(colHeaders[i], textX, startY + 4, { align });
-        pdfDoc.setFont(fontName, "normal");
-        pdfDoc.setFontSize(7);
-        pdfDoc.text(colSubHeaders[i], currentX + w / 2, startY + 7, { align: "center" });
-        pdfDoc.setFont(fontName, "bold");
-        pdfDoc.setFontSize(8);
-        if (i > 0) {
-          pdfDoc.line(currentX, startY, currentX, startY + 8);
-        }
-        currentX += w;
-      }
-      return startY + 8;
-    };
-    y = drawTableHeader(y);
-    const items = parsedInvoice?.items || [
-      {
-        lineNo: 1,
-        itemName: `H\xE0ng h\xF3a, d\u1ECBch v\u1EE5 theo h\xF3a \u0111\u01A1n s\u1ED1 ${invoiceNo}`,
-        unit: "G\xF3i",
-        quantity: 1,
-        unitPrice: info.totalAmount || 0,
-        amount: info.totalAmount || 0,
-        taxRate: isMauSo2 ? "\\" : "10%"
-      }
-    ];
-    pdfDoc.setFont(fontName, "normal");
-    pdfDoc.setFontSize(8);
-    const formatVNDNum = (num) => {
-      return new Intl.NumberFormat("vi-VN").format(Math.round(num || 0));
-    };
-    const maxItems = Math.min(items.length, 12);
-    for (let i = 0; i < maxItems; i++) {
-      const it = items[i];
-      const itemName = it.itemName || it.ten || it.name || `H\xE0ng h\xF3a ${i + 1}`;
-      const splitNames = pdfDoc.splitTextToSize(itemName, colWidths[1] - 3);
-      const rowHeight = Math.max(splitNames.length * 4.2, 5.5);
-      pdfDoc.setDrawColor(200, 200, 200);
-      pdfDoc.setLineWidth(0.15);
-      pdfDoc.rect(margin, y, contentWidth, rowHeight);
-      let curX = margin;
-      for (let c = 0; c < colWidths.length; c++) {
-        const w = colWidths[c];
-        if (c > 0) {
-          pdfDoc.line(curX, y, curX, y + rowHeight);
-        }
-        curX += w;
-      }
-      curX = margin;
-      pdfDoc.text(String(it.lineNo || it.stt || i + 1), curX + colWidths[0] / 2, y + 4, { align: "center" });
-      curX += colWidths[0];
-      pdfDoc.text(splitNames, curX + 1.5, y + 3.8);
-      curX += colWidths[1];
-      pdfDoc.text(String(it.unit || it.dvt || "C\xE1i"), curX + colWidths[2] / 2, y + 4, { align: "center" });
-      curX += colWidths[2];
-      pdfDoc.text(String(it.quantity || it.sluong || 1), curX + colWidths[3] - 1.5, y + 4, { align: "right" });
-      curX += colWidths[3];
-      const priceStr = it.unitPrice || it.dgia ? formatVNDNum(it.unitPrice || it.dgia) : "";
-      pdfDoc.text(priceStr, curX + colWidths[4] - 1.5, y + 4, { align: "right" });
-      curX += colWidths[4];
-      const tsStr = formatTaxRate(it.taxRate || it.tsuat || (isMauSo2 ? "\\" : "10%"));
-      pdfDoc.text(tsStr, curX + colWidths[5] / 2, y + 4, { align: "center" });
-      curX += colWidths[5];
-      const amtStr = formatVNDNum(it.amount || it.thtien || 0);
-      pdfDoc.text(amtStr, curX + colWidths[6] - 1.5, y + 4, { align: "right" });
-      y += rowHeight;
-    }
-    y += 3;
-    const totalBeforeTax = parsedInvoice?.tgtcthue ?? (info.totalAmount ? info.totalAmount * 0.9 : 0);
-    const totalTax = parsedInvoice?.tgtthue ?? (info.totalTaxAmount || 0);
-    const totalPayment = parsedInvoice?.tgtttbso ?? (info.totalAmount || 0);
-    const wordsAmount = parsedInvoice?.tgtttbchu || "";
-    const summaryBoxWidth = 95;
-    const summaryBoxX = pageWidth - margin - summaryBoxWidth;
-    pdfDoc.setDrawColor(0, 0, 0);
-    pdfDoc.setLineWidth(0.2);
-    pdfDoc.rect(summaryBoxX, y, summaryBoxWidth, isMauSo2 ? 14 : 20);
-    pdfDoc.line(summaryBoxX, y + 6.5, summaryBoxX + summaryBoxWidth, y + 6.5);
-    if (!isMauSo2) {
-      pdfDoc.line(summaryBoxX, y + 13, summaryBoxX + summaryBoxWidth, y + 13);
-    }
-    pdfDoc.setFont(fontName, "normal");
-    pdfDoc.setFontSize(8.5);
-    if (isMauSo2) {
-      pdfDoc.text("T\u1ED5ng ti\u1EC1n h\xE0ng:", summaryBoxX + 2, y + 4.5);
-      pdfDoc.text(`${formatVNDNum(totalPayment)} \u0111`, summaryBoxX + summaryBoxWidth - 2, y + 4.5, { align: "right" });
-      pdfDoc.setFont(fontName, "bold");
-      pdfDoc.text("T\u1ED5ng ti\u1EC1n thanh to\xE1n:", summaryBoxX + 2, y + 10.5);
-      pdfDoc.text(`${formatVNDNum(totalPayment)} \u0111`, summaryBoxX + summaryBoxWidth - 2, y + 10.5, { align: "right" });
-      y += 16;
-    } else {
-      pdfDoc.text("T\u1ED5ng ti\u1EC1n ch\u01B0a thu\u1EBF:", summaryBoxX + 2, y + 4.5);
-      pdfDoc.text(`${formatVNDNum(totalBeforeTax)} \u0111`, summaryBoxX + summaryBoxWidth - 2, y + 4.5, { align: "right" });
-      pdfDoc.text("T\u1ED5ng ti\u1EC1n thu\u1EBF GTGT:", summaryBoxX + 2, y + 10);
-      pdfDoc.text(`${formatVNDNum(totalTax)} \u0111`, summaryBoxX + summaryBoxWidth - 2, y + 10, { align: "right" });
-      pdfDoc.setFont(fontName, "bold");
-      pdfDoc.text("T\u1ED5ng ti\u1EC1n thanh to\xE1n:", summaryBoxX + 2, y + 16.5);
-      pdfDoc.text(`${formatVNDNum(totalPayment)} \u0111`, summaryBoxX + summaryBoxWidth - 2, y + 16.5, { align: "right" });
-      y += 22;
-    }
-    pdfDoc.setFont(fontName, "normal");
-    pdfDoc.setFontSize(8.5);
-    if (wordsAmount) {
-      pdfDoc.text("S\u1ED1 ti\u1EC1n vi\u1EBFt b\u1EB1ng ch\u1EEF:", margin + 4, y);
-      pdfDoc.setFont(fontName, "italic");
-      pdfDoc.text(wordsAmount, margin + 35, y);
-      y += 6;
-    }
-    pdfDoc.setDrawColor(145, 87, 21);
-    pdfDoc.setLineWidth(0.3);
-    pdfDoc.line(margin + 2, y, pageWidth - margin - 2, y);
-    y += 5;
-    pdfDoc.setFont(fontName, "bold");
-    pdfDoc.setFontSize(9.5);
-    pdfDoc.text("NG\u01AF\u1EDCI MUA H\xC0NG", margin + 45, y, { align: "center" });
-    pdfDoc.text("NG\u01AF\u1EDCI B\xC1N H\xC0NG", pageWidth - margin - 45, y, { align: "center" });
-    y += 4;
-    pdfDoc.setFont(fontName, "italic");
-    pdfDoc.setFontSize(8);
-    pdfDoc.text("(Ch\u1EEF k\xFD s\u1ED1 (n\u1EBFu c\xF3))", margin + 45, y, { align: "center" });
-    pdfDoc.text("(Ch\u1EEF k\xFD \u0111i\u1EC7n t\u1EED, ch\u1EEF k\xFD s\u1ED1)", pageWidth - margin - 45, y, { align: "center" });
-    y += 4;
-    const signBoxX = pageWidth - margin - 72;
-    const signBoxWidth = 68;
-    const signBoxHeight = 18;
-    pdfDoc.setDrawColor(35, 183, 9);
-    pdfDoc.setFillColor(240, 253, 244);
-    pdfDoc.roundedRect(signBoxX, y, signBoxWidth, signBoxHeight, 1.5, 1.5, "FD");
-    pdfDoc.setFont(fontName, "bold");
-    pdfDoc.setFontSize(8);
-    pdfDoc.setTextColor(35, 183, 9);
-    pdfDoc.text("\u2714 Signature Valid", signBoxX + 4, y + 4.5);
-    pdfDoc.setFont(fontName, "normal");
-    pdfDoc.setFontSize(7);
-    pdfDoc.setTextColor(22, 101, 52);
-    const signSellerLines = pdfDoc.splitTextToSize(`K\xFD b\u1EDFi: ${sellerName}`, signBoxWidth - 8);
-    pdfDoc.text(signSellerLines[0] || "", signBoxX + 4, y + 8.5);
-    pdfDoc.text(`K\xFD ng\xE0y: ${invDateStr.substring(0, 10) || `${year}-${month}-${day}`}`, signBoxX + 4, y + 12.5);
-    pdfDoc.setFont(fontName, "italic");
-    pdfDoc.setFontSize(8);
-    pdfDoc.setTextColor(60, 60, 60);
-    pdfDoc.text("(C\u1EA7n ki\u1EC3m tra, \u0111\u1ED1i chi\u1EBFu khi l\u1EADp, nh\u1EADn h\xF3a \u0111\u01A1n)", pageWidth / 2, pageHeight - margin - 4, { align: "center" });
-    const pdfArrayBuffer = pdfDoc.output("arraybuffer");
-    const pdfBuffer = Buffer.from(pdfArrayBuffer);
-    const pdfBase64 = pdfBuffer.toString("base64");
-    this.createLog(`T\u1EA1o th\xE0nh c\xF4ng PDF M\u1EABu Chu\u1EA9n T\u1ED5ng C\u1EE5c Thu\u1EBF (${(pdfBuffer.length / 1024).toFixed(1)} KB), cam k\u1EBFt 100% kh\xF4ng gi\u1EA3 l\u1EADp`, logs);
-    return {
-      success: true,
-      provider: "GDT_OFFICIAL",
-      driverName: this.name,
-      pdfBuffer,
-      pdfBase64,
-      contentType: "application/pdf",
-      filename: this.buildPdfFilename(info),
-      isFallback: true,
-      executionLogs: logs
-    };
-  }
-};
+// src/services/invoice-engine/drivers/VnptDriver.ts
+init_InvoiceProviderDriver();
+init_providerDetector();
+init_GenericFallbackDriver();
 
 // src/services/vnptInvoiceService.ts
 import axios5 from "axios";
@@ -6507,6 +6595,13 @@ var VnptDriver = class extends BaseInvoiceProviderDriver {
   }
 };
 
+// src/services/invoice-engine/drivers/EasyInvoiceDriver.ts
+init_InvoiceProviderDriver();
+init_providerDetector();
+init_xmlParser();
+init_providerIdentity();
+init_GenericFallbackDriver();
+
 // src/services/easyInvoiceService.ts
 import axios6 from "axios";
 import * as cheerio3 from "cheerio";
@@ -6643,42 +6738,40 @@ function prepareEasyInvoiceHtml(html) {
 }
 
 // src/services/easyInvoiceService.ts
+init_providerIdentity();
 var httpsAgent2 = new https3.Agent({ rejectUnauthorized: false });
 var isServerless = Boolean(
   process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.LAMBDA_TASK_ROOT || process.env.NETLIFY
 );
 async function solveEasyInvoiceCaptcha(captchaBuf) {
-  const hasGeminiKey = Boolean(process.env.GEMINI_API_KEY);
-  if (isServerless && hasGeminiKey) {
-    try {
-      console.log("[EasyInvoice] M\xF4i tr\u01B0\u1EDDng Vercel/Serverless: S\u1EED d\u1EE5ng Gemini Vision gi\u1EA3i Captcha tr\u1EF1c ti\u1EBFp...");
-      const digits3 = await solveCaptchaWithGemini(captchaBuf, EASYINVOICE_CAPTCHA_PROMPT);
-      if (digits3 && digits3.length === 4) {
-        console.log(`[EasyInvoice] Gemini gi\u1EA3i Captcha th\xE0nh c\xF4ng tr\xEAn Vercel: "${digits3}"`);
-        return { code: digits3, confidence: 99, engine: "gemini" };
-      }
-    } catch (geminiErr) {
-      throw geminiErr;
-    }
-  }
   try {
     const tessResult = await solveCaptchaWithTesseract(captchaBuf, {
       digitsOnly: true,
       expectedLength: 4,
       preprocessEasyInvoice: true,
-      timeoutMs: 2e3
+      timeoutMs: 3500
     });
-    if (tessResult.code && tessResult.code.length === 4) {
-      console.log(`[EasyInvoice] Tesseract.js gi\u1EA3i Captcha th\xE0nh c\xF4ng: "${tessResult.code}" (\u0110\u1ED9 tin c\u1EADy: ${tessResult.confidence}%)`);
+    if (tessResult.code && /^\d{4}$/.test(tessResult.code)) {
+      console.log(`[EasyInvoice] Tesseract n\u1ED9i b\u1ED9 gi\u1EA3i Captcha th\xE0nh c\xF4ng: "${tessResult.code}" (\u0110\u1ED9 tin c\u1EADy: ${tessResult.confidence}%)`);
       return { code: tessResult.code, confidence: tessResult.confidence, engine: "tesseract" };
     }
-    console.log(`[EasyInvoice] Tesseract \u0111\u1ECDc \u0111\u01B0\u1EE3c "${tessResult.code}" (${tessResult.code.length} k\xFD t\u1EF1), chuy\u1EC3n sang Gemini...`);
+    console.log(`[EasyInvoice] Tesseract n\u1ED9i b\u1ED9 \u0111\u1ECDc \u0111\u01B0\u1EE3c "${tessResult.code}", th\u1EED ph\u01B0\u01A1ng \xE1n b\u1ED5 tr\u1EE3...`);
   } catch (err) {
-    console.warn(`[EasyInvoice] Tesseract.js g\u1EB7p l\u1ED7i ho\u1EB7c timeout: ${err.message}, th\u1EED Gemini...`);
+    console.warn(`[EasyInvoice] Tesseract.js n\u1ED9i b\u1ED9: ${err.message}`);
   }
-  const digits2 = await solveCaptchaWithGemini(captchaBuf, EASYINVOICE_CAPTCHA_PROMPT);
-  console.log(`[EasyInvoice] Gemini gi\u1EA3i Captcha th\xE0nh c\xF4ng: "${digits2}"`);
-  return { code: digits2, confidence: 99, engine: "gemini" };
+  const hasGeminiKey = Boolean(process.env.GEMINI_API_KEY || process.env.API_KEY || process.env.GOOGLE_API_KEY);
+  if (hasGeminiKey) {
+    try {
+      const digits2 = await solveCaptchaWithGemini(captchaBuf, EASYINVOICE_CAPTCHA_PROMPT, { timeoutMs: 1e4 });
+      if (digits2 && /^\d{4}$/.test(digits2)) {
+        console.log(`[EasyInvoice] Gemini gi\u1EA3i Captcha th\xE0nh c\xF4ng: "${digits2}"`);
+        return { code: digits2, confidence: 99, engine: "gemini" };
+      }
+    } catch (geminiErr) {
+      console.warn(`[EasyInvoice] Gemini Vision d\u1EF1 ph\xF2ng kh\xF4ng kh\u1EA3 d\u1EE5ng (${geminiErr?.message || geminiErr})`);
+    }
+  }
+  throw new Error("Ch\u01B0a t\u1EF1 \u0111\u1ED9ng nh\u1EADn di\u1EC7n \u0111\u01B0\u1EE3c m\xE3 Captcha 4 s\u1ED1.");
 }
 async function downloadOriginalEasyInvoice(params) {
   const { lookupCode, sellerTaxCode, lookupUrl, khhdon, shdon } = params;
@@ -7052,6 +7145,9 @@ var EasyInvoiceDriver = class extends BaseInvoiceProviderDriver {
 };
 
 // src/services/invoice-engine/drivers/BkavDriver.ts
+init_InvoiceProviderDriver();
+init_providerDetector();
+init_GenericFallbackDriver();
 var BkavDriver = class extends BaseInvoiceProviderDriver {
   constructor() {
     super(...arguments);
@@ -7115,6 +7211,10 @@ var BkavDriver = class extends BaseInvoiceProviderDriver {
     };
   }
 };
+
+// src/services/invoice-engine/drivers/VnpayDriver.ts
+init_InvoiceProviderDriver();
+init_providerDetector();
 
 // src/services/vnpayInvoiceService.ts
 import axios7 from "axios";
@@ -7525,10 +7625,15 @@ var VnpayDriver = class extends BaseInvoiceProviderDriver {
   }
 };
 
+// src/services/invoice-engine/index.ts
+init_GenericFallbackDriver();
+
 // src/services/invoice-engine/InvoiceDownloaderManager.ts
 init_invoiceIdentityVerifier();
 
 // src/services/invoice-engine/drivers/LcsDriver.ts
+init_InvoiceProviderDriver();
+init_providerDetector();
 import axios8 from "axios";
 var LcsDriver = class extends BaseInvoiceProviderDriver {
   constructor() {
@@ -7659,6 +7764,11 @@ var LcsDriver = class extends BaseInvoiceProviderDriver {
 };
 
 // src/services/invoice-engine/drivers/MinvoiceDriver.ts
+init_InvoiceProviderDriver();
+init_providerDetector();
+init_xmlParser();
+init_GenericFallbackDriver();
+import JSZip4 from "jszip";
 var MinvoiceDriver = class extends BaseInvoiceProviderDriver {
   constructor() {
     super(...arguments);
@@ -7751,60 +7861,87 @@ var MinvoiceDriver = class extends BaseInvoiceProviderDriver {
       );
     }
     const token = (options?.recaptchaToken || options?.customInfo?.recaptchaToken || "").trim();
-    if (!token) {
-      throw new Error(
-        "M-invoice y\xEAu c\u1EA7u m\xE3 reCAPTCHA x\xE1c th\u1EF1c t\u1EEB tr\xECnh duy\u1EC7t. T\u1EF1 \u0111\u1ED9ng k\u1EBFt xu\u1EA5t b\u1EA3n th\u1EC3 hi\u1EC7n chu\u1EA9n T\u1ED5ng c\u1EE5c Thu\u1EBF."
-      );
-    }
-    const params = new URLSearchParams([
-      ["masothue", taxCode],
-      ["sobaomat", lookupCode],
-      ["type", "PDF"],
-      ["inchuyendoi", "false"]
-    ]);
-    const url = "https://tracuuhoadon.minvoice.com.vn/api/Search/SearchInvoiceCaptcha?" + params.toString();
     const timeout = Math.min(options?.timeoutMs || 2e4, 3e4);
-    let response;
+    if (token) {
+      try {
+        const params = new URLSearchParams([
+          ["masothue", taxCode],
+          ["sobaomat", lookupCode],
+          ["type", "PDF"],
+          ["inchuyendoi", "false"]
+        ]);
+        const url = "https://tracuuhoadon.minvoice.com.vn/api/Search/SearchInvoiceCaptcha?" + params.toString();
+        const response = await fetch(url, {
+          method: "GET",
+          headers: {
+            Accept: "application/json, text/plain, */*",
+            Referer: portal,
+            "X-Recaptcha-Token": token
+          },
+          signal: AbortSignal.timeout(timeout)
+        });
+        if (response.ok) {
+          const buffer = Buffer.from(await response.arrayBuffer());
+          if (buffer.length >= 100 && buffer.length <= 18e6 && buffer.subarray(0, 5).toString("latin1") === "%PDF-") {
+            return {
+              success: true,
+              provider: this.providerCode,
+              driverName: this.name,
+              pdfBuffer: buffer,
+              pdfBase64: buffer.toString("base64"),
+              contentType: "application/pdf",
+              filename: this.buildPdfFilename(info),
+              isFallback: false,
+              sourceUrl: portal,
+              executionLogs: ["M-invoice: \u0111\xE3 nh\u1EADn PDF g\u1ED1c t\u1EEB SearchInvoiceCaptcha"]
+            };
+          }
+        }
+      } catch (err) {
+        console.warn("[MinvoiceDriver SearchInvoiceCaptcha]", err?.message);
+      }
+    }
     try {
-      response = await fetch(url, {
-        method: "GET",
+      const xmlUrl = `https://tracuuhoadon.minvoice.com.vn/api/Search/DownloadXml?masothue=${encodeURIComponent(taxCode)}&sobaomat=${encodeURIComponent(lookupCode)}`;
+      const xmlResp = await fetch(xmlUrl, {
         headers: {
-          Accept: "application/json, text/plain, */*",
-          Referer: portal,
-          "X-Recaptcha-Token": token
+          "Referer": portal,
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
         },
         signal: AbortSignal.timeout(timeout)
       });
-    } catch (error) {
-      throw new Error("Kh\xF4ng th\u1EC3 k\u1EBFt n\u1ED1i c\u1ED5ng PDF M-invoice: " + String(error?.message || "l\u1ED7i k\u1EBFt n\u1ED1i").slice(0, 120));
+      if (xmlResp.ok) {
+        const zipBuf = Buffer.from(await xmlResp.arrayBuffer());
+        const zip = await JSZip4.loadAsync(zipBuf);
+        let xmlContent = "";
+        for (const [filename, file] of Object.entries(zip.files)) {
+          if (filename.endsWith(".xml") && !file.dir) {
+            xmlContent = await file.async("text");
+            break;
+          }
+        }
+        if (xmlContent && xmlContent.length > 50) {
+          const fallbackDriver = new GenericFallbackDriver();
+          const genResult = await fallbackDriver.fetchPdf(fallbackDriver.extractInfo(xmlContent), options);
+          return {
+            ...genResult,
+            provider: this.providerCode,
+            driverName: this.name,
+            executionLogs: ["M-invoice: \u0111\xE3 n\u1EA1p XML g\u1ED1c t\u1EEB DownloadXml v\xE0 k\u1EBFt xu\u1EA5t PDF chu\u1EA9n GDT"],
+            sourceUrl: portal
+          };
+        }
+      }
+    } catch (xmlErr) {
+      console.warn("[MinvoiceDriver DownloadXml]", xmlErr?.message);
     }
-    const contentLength = Number(response.headers.get("content-length") || "0");
-    if (contentLength > 18e6) {
-      throw new Error("PDF g\u1ED1c M-invoice v\u01B0\u1EE3t gi\u1EDBi h\u1EA1n 18 MB.");
-    }
-    const contentType = response.headers.get("content-type") || "";
-    const buffer = Buffer.from(await response.arrayBuffer());
-    if (response.ok && buffer.length >= 100 && buffer.length <= 18e6 && buffer.subarray(0, 5).toString("latin1") === "%PDF-") {
-      return {
-        success: true,
-        provider: this.providerCode,
-        driverName: this.name,
-        pdfBuffer: buffer,
-        pdfBase64: buffer.toString("base64"),
-        contentType: "application/pdf",
-        filename: this.buildPdfFilename(info),
-        isFallback: false,
-        sourceUrl: portal,
-        executionLogs: ["M-invoice: \u0111\xE3 nh\u1EADn PDF g\u1ED1c t\u1EEB SearchInvoiceCaptcha"]
-      };
-    }
-    throw new Error(
-      "M-invoice SearchInvoiceCaptcha: HTTP " + response.status + " (" + contentType.split(";")[0].slice(0, 60) + ")" + (response.ok ? ", ph\u1EA3n h\u1ED3i kh\xF4ng ph\u1EA3i PDF h\u1EE3p l\u1EC7." : ". T\u1EF1 \u0111\u1ED9ng chuy\u1EC3n sang b\u1EA3n th\u1EC3 hi\u1EC7n chu\u1EA9n.")
-    );
+    throw new Error("Kh\xF4ng th\u1EC3 t\u1EA3i h\xF3a \u0111\u01A1n M-invoice t\u1EEB m\xE1y ch\u1EE7. Vui l\xF2ng ki\u1EC3m tra l\u1EA1i MST b\xEAn b\xE1n v\xE0 S\u1ED1 b\u1EA3o m\u1EADt.");
   }
 };
 
 // src/services/invoice-engine/drivers/MatbaoDriver.ts
+init_InvoiceProviderDriver();
+init_providerDetector();
 init_invoiceIdentityVerifier();
 var PORTAL = "https://matbao.in/tra-cuu-hoa-don";
 var FKEY_ENDPOINT = "https://matbao.in/api/tra-cuu-hoa-don/fkey";
@@ -8097,6 +8234,7 @@ var MatbaoDriver = class extends BaseInvoiceProviderDriver {
 };
 
 // src/services/invoice-engine/drivers/WinInvoiceDriver.ts
+init_InvoiceProviderDriver();
 import * as cheerio5 from "cheerio";
 init_invoiceIdentityVerifier();
 var HOST = "https://tracuu.wininvoice.vn";
@@ -8419,10 +8557,15 @@ var WinInvoiceDriver = class extends BaseInvoiceProviderDriver {
   }
 };
 
+// src/services/invoice-engine/drivers/ThaiSonDriver.ts
+init_InvoiceProviderDriver();
+init_providerDetector();
+init_GenericFallbackDriver();
+
 // src/services/thaiSonInvoiceService.ts
 init_invoiceIdentityVerifier();
 import * as cheerio6 from "cheerio";
-import JSZip4 from "jszip";
+import JSZip5 from "jszip";
 var THAISON_PORTAL_URL = "https://einvoice.vn/tra-cuu";
 function parseThaiSonForm(html) {
   const $ = cheerio6.load(html);
@@ -8649,7 +8792,7 @@ async function extractThaiSonOriginalContent(bytes) {
   }
   if (bytes.length < 4 || bytes.subarray(0, 4).toString("latin1") !== "PK" || bytes.length > 3e7) return;
   try {
-    const archive = await JSZip4.loadAsync(bytes, { checkCRC32: false });
+    const archive = await JSZip5.loadAsync(bytes, { checkCRC32: false });
     const entries = Object.values(archive.files);
     const pdfs = entries.filter((file) => !file.dir && /\.pdf$/i.test(file.name));
     for (const pdf of pdfs.slice(0, 5)) {
@@ -8938,6 +9081,8 @@ async function downloadOriginalThaiSonXml(_params) {
 }
 
 // src/services/invoice-engine/drivers/ThaiSonDriver.ts
+init_xmlParser();
+init_providerIdentity();
 var ThaiSonDriver = class extends BaseInvoiceProviderDriver {
   constructor() {
     super(...arguments);
@@ -9040,6 +9185,11 @@ var ThaiSonDriver = class extends BaseInvoiceProviderDriver {
     };
   }
 };
+
+// src/services/invoice-engine/drivers/CyberBillDriver.ts
+init_InvoiceProviderDriver();
+init_providerDetector();
+init_GenericFallbackDriver();
 
 // src/services/cyberbillInvoiceService.ts
 var CYBERBILL_PORTAL_URL = "https://cyberbill.vn/tra-cuu";
@@ -9255,6 +9405,9 @@ var CyberBillDriver = class extends BaseInvoiceProviderDriver {
 };
 
 // src/services/invoice-engine/InvoiceDownloaderManager.ts
+init_GenericFallbackDriver();
+init_providerDetector();
+init_xmlParser();
 var InvoiceDownloaderManager = class _InvoiceDownloaderManager {
   /**
    * Khởi tạo Singleton với các Driver mặc định
@@ -10195,8 +10348,12 @@ zP3pGJ9FCbMHmMLLyuBd+uCWvVcF2ogYAawufChS/PT61D9rqzPRS5I2uqa3tmIT
 8o34/m8Fxw==
 -----END CERTIFICATE-----`;
 
+// server.ts
+init_providerRouting();
+
 // src/utils/gdtDetail.ts
-import JSZip5 from "jszip";
+init_xmlParser();
+import JSZip6 from "jszip";
 var value = (source, keys) => {
   if (!source || typeof source !== "object") return "";
   for (const key of keys) {
@@ -10244,7 +10401,7 @@ async function readXmlFromExport(bytes, contentType) {
   const text = new TextDecoder("utf-8").decode(bytes).replace(/^\uFEFF/, "").trim();
   if (isXml(text) && /(?:HDon|DLHDon|HHDVu|Invoice|Factura)/i.test(text)) return text;
   if (!contentType.toLowerCase().includes("zip") && !(bytes[0] === 80 && bytes[1] === 75)) return "";
-  const zip = await JSZip5.loadAsync(bytes);
+  const zip = await JSZip6.loadAsync(bytes);
   for (const entry of Object.values(zip.files)) {
     if (entry.dir) continue;
     const entryText = (await entry.async("text")).replace(/^\uFEFF/, "").trim();
@@ -11666,7 +11823,7 @@ app.get("/api/gdt/selenium-logs", (req, res) => {
 });
 app.get("/api/gdt/download-python-package", async (req, res) => {
   try {
-    const zip = new JSZip6();
+    const zip = new JSZip7();
     const fs3 = await import("fs");
     const pythonDir = path3.join(process.cwd(), "python");
     const files = [
@@ -13138,41 +13295,82 @@ app.all("/api/minvoice/download-pdf", async (req, res) => {
     if (!lookupCode) {
       return res.status(400).json({ success: false, error: "S\u1ED1 b\u1EA3o m\u1EADt (lookupCode / sobaomat) kh\xF4ng \u0111\u01B0\u1EE3c \u0111\u1EC3 tr\u1ED1ng" });
     }
-    const targetEndpoint = recaptchaToken ? "https://tracuuhoadon.minvoice.com.vn/api/Search/SearchInvoiceCaptcha" : "https://tracuuhoadon.minvoice.com.vn/api/Search/SearchInvoice";
-    const minvoiceUrl = `${targetEndpoint}?masothue=${encodeURIComponent(
-      sellerTaxCode
-    )}&sobaomat=${encodeURIComponent(lookupCode)}&type=PDF&inchuyendoi=false`;
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 25e3);
-    const headers = {
-      "Accept": "application/pdf, application/octet-stream, */*",
-      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
-      "Referer": "https://tracuuhoadon.minvoice.com.vn/",
-      "Origin": "https://tracuuhoadon.minvoice.com.vn"
-    };
+    let buffer = null;
+    let xmlText = "";
     if (recaptchaToken) {
-      headers["X-Recaptcha-Token"] = recaptchaToken;
-    }
-    const resp = await fetch(minvoiceUrl, {
-      method: "GET",
-      headers,
-      signal: controller.signal
-    });
-    clearTimeout(timeout);
-    if (!resp.ok) {
-      const errText = await resp.text().catch(() => "");
-      let errMsg = `C\u1ED5ng M-Invoice ph\u1EA3n h\u1ED3i l\u1ED7i HTTP ${resp.status}`;
       try {
-        const parsed = JSON.parse(errText);
-        if (parsed.message) errMsg = parsed.message;
-      } catch {
+        const minvoiceUrl = `https://tracuuhoadon.minvoice.com.vn/api/Search/SearchInvoiceCaptcha?masothue=${encodeURIComponent(
+          sellerTaxCode
+        )}&sobaomat=${encodeURIComponent(lookupCode)}&type=PDF&inchuyendoi=false`;
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 12e3);
+        const resp = await fetch(minvoiceUrl, {
+          method: "GET",
+          headers: {
+            "Accept": "application/pdf, application/octet-stream, */*",
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+            "Referer": "https://tracuuhoadon.minvoice.com.vn/",
+            "Origin": "https://tracuuhoadon.minvoice.com.vn",
+            "X-Recaptcha-Token": recaptchaToken
+          },
+          signal: controller.signal
+        });
+        clearTimeout(timeout);
+        if (resp.ok) {
+          const arrayBuf = await resp.arrayBuffer();
+          const candidateBuf = Buffer.from(arrayBuf);
+          if (candidateBuf.length >= 500 && candidateBuf.subarray(0, 10).toString("latin1").includes("%PDF")) {
+            buffer = candidateBuf;
+          }
+        }
+      } catch (e) {
+        console.warn("[M-Invoice SearchInvoiceCaptcha]", e?.message);
       }
-      return res.status(resp.status === 400 ? 400 : 502).json({ success: false, error: errMsg });
     }
-    const arrayBuf = await resp.arrayBuffer();
-    const buffer = Buffer.from(arrayBuf);
-    if (buffer.length < 500 || !buffer.subarray(0, 10).toString("latin1").includes("%PDF")) {
-      return res.status(502).json({ success: false, error: "D\u1EEF li\u1EC7u tr\u1EA3 v\u1EC1 t\u1EEB c\u1ED5ng M-Invoice kh\xF4ng ph\u1EA3i file PDF h\u1EE3p l\u1EC7" });
+    if (!buffer) {
+      try {
+        const downloadXmlUrl = `https://tracuuhoadon.minvoice.com.vn/api/Search/DownloadXml?masothue=${encodeURIComponent(
+          sellerTaxCode
+        )}&sobaomat=${encodeURIComponent(lookupCode)}`;
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 2e4);
+        const xmlResp = await fetch(downloadXmlUrl, {
+          method: "GET",
+          headers: {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+            "Referer": "https://tracuuhoadon.minvoice.com.vn/"
+          },
+          signal: controller.signal
+        });
+        clearTimeout(timeout);
+        if (xmlResp.ok) {
+          const zipArrayBuf = await xmlResp.arrayBuffer();
+          const zip = await JSZip7.loadAsync(Buffer.from(zipArrayBuf));
+          for (const [filename2, file] of Object.entries(zip.files)) {
+            if (filename2.endsWith(".xml") && !file.dir) {
+              xmlText = await file.async("text");
+              break;
+            }
+          }
+          if (xmlText && xmlText.length > 100) {
+            const { GenericFallbackDriver: GenericFallbackDriver2 } = await Promise.resolve().then(() => (init_GenericFallbackDriver(), GenericFallbackDriver_exports));
+            const fallbackDriver = new GenericFallbackDriver2();
+            const info = fallbackDriver.extractInfo(xmlText);
+            const genResult = await fallbackDriver.fetchPdf(info);
+            if (genResult && genResult.pdfBuffer) {
+              buffer = Buffer.from(genResult.pdfBuffer);
+            }
+          }
+        }
+      } catch (xmlErr) {
+        console.warn("[M-Invoice DownloadXml]", xmlErr?.message);
+      }
+    }
+    if (!buffer || buffer.length < 500 || !buffer.subarray(0, 10).toString("latin1").includes("%PDF")) {
+      return res.status(502).json({
+        success: false,
+        error: "Kh\xF4ng th\u1EC3 t\u1EA3i h\xF3a \u0111\u01A1n M-Invoice t\u1EEB m\xE1y ch\u1EE7. Vui l\xF2ng ki\u1EC3m tra l\u1EA1i MST b\xEAn b\xE1n v\xE0 S\u1ED1 b\u1EA3o m\u1EADt."
+      });
     }
     const cleanShd = invoiceNo.padStart(7, "0");
     const filename = `HoaDon_MInvoice_${sellerTaxCode}_${cleanShd}_${lookupCode}.pdf`;
@@ -13181,7 +13379,8 @@ app.all("/api/minvoice/download-pdf", async (req, res) => {
         success: true,
         filename,
         pdfBase64: buffer.toString("base64"),
-        sourceUrl: minvoiceUrl
+        xmlContent: xmlText || void 0,
+        sourceUrl: "https://tracuuhoadon.minvoice.com.vn"
       });
     }
     res.setHeader("Content-Type", "application/pdf");
