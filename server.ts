@@ -3269,8 +3269,8 @@ app.all('/api/minvoice/download-pdf', async (req, res) => {
       }
     }
 
-    // Bước 2: Tự động tải XML gốc qua DownloadXml (Cổng M-Invoice không yêu cầu reCAPTCHA)
-    // Sau đó tạo bản PDF chuẩn Tổng cục Thuế với đầy đủ thông tin hàng hóa, chiết khấu và chữ ký số
+    // Bước 2: Tự động tải XML gốc qua DownloadXml (Cổng M-Invoice cho phép tải trực tiếp không cần captcha)
+    // Sau đó kết xuất bản thể hiện PDF chuẩn M-Invoice (minvoice.vn) đầy đủ màu sắc, logo, con dấu và hàng hóa
     if (!buffer) {
       try {
         const downloadXmlUrl = `https://tracuuhoadon.minvoice.com.vn/api/Search/DownloadXml?masothue=${encodeURIComponent(
@@ -3301,12 +3301,13 @@ app.all('/api/minvoice/download-pdf', async (req, res) => {
           }
 
           if (xmlText && xmlText.length > 100) {
-            const { GenericFallbackDriver } = await import('./src/services/invoice-engine/drivers/GenericFallbackDriver');
-            const fallbackDriver = new GenericFallbackDriver();
-            const info = fallbackDriver.extractInfo(xmlText);
-            const genResult = await fallbackDriver.fetchPdf(info);
-            if (genResult && genResult.pdfBuffer) {
-              buffer = Buffer.from(genResult.pdfBuffer);
+            const { generateMinvoicePdfFromXml } = await import('./src/services/invoice-engine/minvoicePdfGenerator');
+            const pdfBytes = await generateMinvoicePdfFromXml(xmlText, {
+              lookupCode,
+              sellerTaxCode
+            });
+            if (pdfBytes && pdfBytes.length > 500) {
+              buffer = Buffer.from(pdfBytes);
             }
           }
         }
@@ -3316,8 +3317,11 @@ app.all('/api/minvoice/download-pdf', async (req, res) => {
     }
 
     if (!buffer || buffer.length < 500 || !buffer.subarray(0, 10).toString('latin1').includes('%PDF')) {
-      return res.status(502).json({
+      const portalUrl = `https://tracuuhoadon.minvoice.com.vn/tra-cuu-hoa-don?mst=${encodeURIComponent(sellerTaxCode)}&sbm=${encodeURIComponent(lookupCode)}`;
+      return res.status(422).json({
         success: false,
+        requiresPortal: true,
+        portalUrl,
         error: 'Không thể tải hóa đơn M-Invoice từ máy chủ. Vui lòng kiểm tra lại MST bên bán và Số bảo mật.'
       });
     }

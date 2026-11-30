@@ -14,7 +14,10 @@ import {
   Loader2,
   Eye,
   AlertTriangle,
-  CheckCircle2
+  CheckCircle2,
+  Copy,
+  Check,
+  FileUp
 } from 'lucide-react';
 import { GDTInvoice } from '../types';
 import { generateGDTInvoiceXml } from '../utils/xmlGenerator';
@@ -208,6 +211,58 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
   const [thaiSonPortalRevision, setThaiSonPortalRevision] = useState(0);
   const [easyInvoiceDownloadStatus, setEasyInvoiceDownloadStatus] = useState<string | null>(null);
   const [originalLoadError, setOriginalLoadError] = useState<string | null>(null);
+  const [copiedLookupToast, setCopiedLookupToast] = useState<string | null>(null);
+  const [isImportingMinvoicePdf, setIsImportingMinvoicePdf] = useState(false);
+  const [minvoiceImportError, setMinvoiceImportError] = useState<string | null>(null);
+  const minvoiceFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleCopyCode = (code: string, label: string) => {
+    if (!code) return;
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(code).catch(() => {});
+      setCopiedLookupToast(`Đã sao chép ${label}: ${code}`);
+      setTimeout(() => setCopiedLookupToast(null), 4000);
+    }
+  };
+
+  const handleOpenVinHoadon = () => {
+    const code = String(lookupDetails.lookupCode || effectiveInvoice?.lookupCode || '').trim();
+    if (code && navigator.clipboard) {
+      navigator.clipboard.writeText(code).catch(() => {});
+      setCopiedLookupToast(`Đã tự động sao chép Mã số bí mật: ${code}. Vui lòng dán (Ctrl+V) vào ô tra cứu trên cổng VIN-HOADON.`);
+      setTimeout(() => setCopiedLookupToast(null), 5000);
+    }
+  };
+
+  const handleOpenMinvoicePortal = () => {
+    const code = String(lookupDetails.lookupCode || effectiveInvoice?.lookupCode || '').trim();
+    if (code && navigator.clipboard) {
+      navigator.clipboard.writeText(code).catch(() => {});
+      setCopiedLookupToast(`Đã tự động điền & sao chép Số bảo mật: ${code}`);
+      setTimeout(() => setCopiedLookupToast(null), 5000);
+    }
+  };
+
+  const handleImportMinvoicePdf = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !effectiveInvoice) return;
+    setIsImportingMinvoicePdf(true);
+    setMinvoiceImportError(null);
+    try {
+      const { importMinvoiceIssuerPdf } = await import('../services/minvoicePdfImport');
+      const blob = await importMinvoiceIssuerPdf(file, effectiveInvoice);
+      const url = URL.createObjectURL(blob);
+      setOriginalProviderPdfUrl(url);
+      setEasyInvoiceDownloadStatus('Đã nạp và lưu bản PDF gốc M-Invoice thành công.');
+      setCopiedLookupToast('Đã lưu thành công bản PDF gốc M-Invoice vào phần mềm.');
+      setTimeout(() => setCopiedLookupToast(null), 4000);
+    } catch (err: any) {
+      setMinvoiceImportError(err?.message || 'Không thể nạp tệp PDF này.');
+    } finally {
+      setIsImportingMinvoicePdf(false);
+      if (e.target) e.target.value = '';
+    }
+  };
   useEffect(() => () => {
     if (originalProviderPdfUrl) URL.revokeObjectURL(originalProviderPdfUrl);
   }, [originalProviderPdfUrl]);
@@ -927,7 +982,7 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
     const sequence = ++originalLoadSequence.current;
     setIsDownloadingEasyInvoice(true);
     setOriginalLoadError(null);
-    setEasyInvoiceDownloadStatus('Đang tự động xác thực và tải hóa đơn gốc M-Invoice...');
+    setEasyInvoiceDownloadStatus('Đang kiểm tra hóa đơn gốc M-Invoice...');
 
     try {
       let resultBlob: Blob | null = null;
@@ -948,47 +1003,65 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
             invoiceNo: target.shdon,
             invoiceSeries: target.khhdon
           });
-          resultBlob = result.blob;
-          filename = result.filename;
+          if (result && result.blob && result.blob.size > 500) {
+            resultBlob = result.blob;
+            filename = result.filename;
+          }
         } catch (err: any) {
           console.info('[Minvoice API]', err?.message);
         }
       }
 
-      // 2. Nếu máy chủ M-Invoice yêu cầu reCAPTCHA từ xa hoặc từ chối, tự động tạo tệp PDF chuẩn hiển thị trực tiếp trong phần mềm
-      if (!resultBlob) {
-        const { generateGdtPdfBytes } = await import('../utils/pdfExporter');
-        const pdfBytes = await generateGdtPdfBytes(target, theme);
-        if (pdfBytes && pdfBytes.length > 500) {
-          resultBlob = new Blob([pdfBytes], { type: 'application/pdf' });
-        }
-      }
-
-      if (!resultBlob) {
-        throw new Error('Không thể kết xuất PDF hóa đơn M-Invoice.');
-      }
-
-      if (openInvoiceIdRef.current !== target.id || originalLoadSequence.current !== sequence) return;
-
-      const url = URL.createObjectURL(resultBlob);
-      setOriginalProviderPdfUrl(url);
-      setEasyInvoiceDownloadStatus('Đã hiển thị PDF hóa đơn M-Invoice trực tiếp trong phần mềm.');
-
-      // Lưu bản PDF vào IndexedDB cache
-      await writeCachedOriginalPdf(minvoicePdfCacheKey(target), resultBlob).catch(() => {});
-
-      // Chỉ kích hoạt tải tệp về máy khi người dùng chủ động bấm nút Tải (silent === false)
-      if (!silent) {
-        const downloadLink = document.createElement('a');
-        downloadLink.href = url;
-        downloadLink.download = filename;
-        downloadLink.style.display = 'none';
-        document.body.appendChild(downloadLink);
+      // 1b. Nếu chưa có PDF từ API nhưng có XML gốc của hóa đơn, kết xuất trực tiếp bản thể hiện chuẩn M-Invoice
+      if (!resultBlob && target.rawXml && target.rawXml.length > 50) {
         try {
-          downloadLink.click();
-        } finally {
-          downloadLink.remove();
+          const { generateMinvoicePdfFromXml } = await import('../services/invoice-engine/minvoicePdfGenerator');
+          const pdfBytes = await generateMinvoicePdfFromXml(target.rawXml, {
+            lookupCode,
+            sellerTaxCode
+          });
+          if (pdfBytes && pdfBytes.length > 500) {
+            resultBlob = new Blob([pdfBytes], { type: 'application/pdf' });
+          }
+        } catch (localErr: any) {
+          console.warn('[Minvoice Local Render]', localErr?.message);
         }
+      }
+
+      // 2. Nếu có tệp PDF gốc thực sự từ M-Invoice (từ API, cache hoặc từ XML gốc)
+      if (resultBlob) {
+        if (openInvoiceIdRef.current !== target.id || originalLoadSequence.current !== sequence) return;
+
+        const url = URL.createObjectURL(resultBlob);
+        setOriginalProviderPdfUrl(url);
+        setEasyInvoiceDownloadStatus('Đã hiển thị PDF gốc M-Invoice.');
+
+        // Lưu bản PDF vào IndexedDB cache
+        await writeCachedOriginalPdf(minvoicePdfCacheKey(target), resultBlob).catch(() => {});
+
+        // Chỉ kích hoạt tải tệp về máy khi người dùng chủ động bấm nút Tải (silent === false)
+        if (!silent) {
+          const downloadLink = document.createElement('a');
+          downloadLink.href = url;
+          downloadLink.download = filename;
+          downloadLink.style.display = 'none';
+          document.body.appendChild(downloadLink);
+          try {
+            downloadLink.click();
+          } finally {
+            downloadLink.remove();
+          }
+        }
+      } else {
+        // Cổng M-Invoice yêu cầu Google reCAPTCHA v3 trên trình duyệt -> Mở cổng tra cứu kèm MST & Số bảo mật đã tự động điền sẵn
+        const portalUrl = `https://tracuuhoadon.minvoice.com.vn/tra-cuu-hoa-don?mst=${encodeURIComponent(sellerTaxCode)}&sbm=${encodeURIComponent(lookupCode)}`;
+        if (navigator.clipboard) {
+          navigator.clipboard.writeText(lookupCode).catch(() => {});
+        }
+        window.open(portalUrl, '_blank', 'noopener,noreferrer');
+        setEasyInvoiceDownloadStatus('Đã mở Cổng M-Invoice trong tab mới và tự động điền MST & Số bảo mật. Hãy bấm "Tra cứu" để tải PDF gốc, sau đó bấm "Nạp PDF gốc" để lưu vào phần mềm.');
+        setCopiedLookupToast(`Đã tự động điền & sao chép Số bảo mật: ${lookupCode}`);
+        setTimeout(() => setCopiedLookupToast(null), 5000);
       }
     } catch (error: any) {
       console.warn('[Minvoice Download]', error?.message);
@@ -2192,6 +2265,22 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
             </div>
         </div>
 
+        {/* Toast / Thông báo sao chép mã */}
+        {copiedLookupToast && (
+          <div className="bg-emerald-950/90 border-t border-emerald-700 px-5 py-2 text-xs text-emerald-300 flex items-center gap-2 animate-fadeIn shadow-inner shrink-0">
+            <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span className="font-medium">{copiedLookupToast}</span>
+          </div>
+        )}
+        {minvoiceImportError && (
+          <div className="bg-rose-950/90 border-t border-rose-700 px-5 py-2 text-xs text-rose-300 flex items-center justify-between gap-2 animate-fadeIn shadow-inner shrink-0">
+            <span>{minvoiceImportError}</span>
+            <button type="button" onClick={() => setMinvoiceImportError(null)} className="text-rose-400 hover:text-white cursor-pointer">
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
         {/* Footer Actions Bar */}
         <div className="bg-slate-950 border-t border-slate-800 px-5 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div className="text-[11px] text-slate-400 font-mono flex items-center gap-2">
@@ -2440,11 +2529,25 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                 </a>
               </div>
             ) : resolveInvoiceProvider(effectiveInvoice) === 'VISNAM' ? (
-              <div className="inline-flex items-center gap-2">
+              <div className="inline-flex items-center gap-2 flex-wrap">
+                {String(lookupDetails.lookupCode || effectiveInvoice.lookupCode || '').trim() && (
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-md border border-cyan-800 bg-cyan-950/60 text-cyan-200">
+                    <span className="text-cyan-400">Mã bí mật:</span>
+                    <strong className="font-mono text-cyan-100">{String(lookupDetails.lookupCode || effectiveInvoice.lookupCode || '').trim()}</strong>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyCode(String(lookupDetails.lookupCode || effectiveInvoice.lookupCode || '').trim(), 'Mã số bí mật')}
+                      className="p-0.5 hover:text-white text-cyan-300 ml-0.5 transition-colors cursor-pointer"
+                      title="Sao chép Mã số bí mật"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
                 {!originalProviderPdfUrl && (
                   <button type="button" onClick={() => void handleVisnamDirectLookup()}
                     disabled={isDownloadingEasyInvoice || isLoadingVisnamCaptcha}
-                    className="inline-flex items-center gap-2 px-3 py-1.5 text-xs rounded border border-cyan-600 text-cyan-200 hover:bg-cyan-950 disabled:opacity-60">
+                    className="inline-flex items-center gap-2 px-3 py-1.5 text-xs rounded border border-cyan-600 text-cyan-200 hover:bg-cyan-950 disabled:opacity-60 cursor-pointer">
                     {isDownloadingEasyInvoice || isLoadingVisnamCaptcha
                       ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
                       : <Download className="w-3.5 h-3.5" />}
@@ -2453,37 +2556,61 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                 )}
                 <a href={`https://tracuu.vin-hoadon.com/tracuuhoadon/tracuuxacthuc/tracuuhd#hms_visnam_code=${encodeURIComponent(String(lookupDetails.lookupCode || effectiveInvoice.lookupCode || ''))}`}
                   target="_blank" rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 px-3 py-1.5 text-xs rounded border border-slate-700 text-slate-200 hover:bg-slate-800">
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  Mở cổng VIN-HOADON
+                  onClick={handleOpenVinHoadon}
+                  className="inline-flex items-center gap-2 px-3 py-1.5 text-xs rounded border border-slate-700 text-slate-200 hover:bg-slate-800 transition-colors cursor-pointer"
+                  title="Mở cổng VIN-HOADON và tự động sao chép mã số bí mật vào clipboard để dán">
+                  <ExternalLink className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>Mở cổng VIN-HOADON (Tự copy mã)</span>
                 </a>
               </div>
             ) : isMinvoiceInvoice ? (
               <div className="inline-flex items-center gap-2 flex-wrap">
+                {String(lookupDetails.lookupCode || effectiveInvoice.lookupCode || '').trim() && (
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-md border border-teal-800 bg-teal-950/60 text-teal-200">
+                    <span className="text-teal-400">Số bảo mật:</span>
+                    <strong className="font-mono text-teal-100">{String(lookupDetails.lookupCode || effectiveInvoice.lookupCode || '').trim()}</strong>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyCode(String(lookupDetails.lookupCode || effectiveInvoice.lookupCode || '').trim(), 'Số bảo mật')}
+                      className="p-0.5 hover:text-white text-teal-300 ml-0.5 transition-colors cursor-pointer"
+                      title="Sao chép Số bảo mật"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={() => void handleMinvoiceDownload(false)}
                   disabled={isDownloadingEasyInvoice}
-                  className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-semibold rounded-lg border border-teal-600 text-teal-200 bg-teal-950/70 hover:bg-teal-900 disabled:opacity-60 transition-colors shadow-xs"
+                  className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-semibold rounded-lg border border-teal-600 text-teal-200 bg-teal-950/70 hover:bg-teal-900 disabled:opacity-60 transition-colors shadow-xs cursor-pointer"
                 >
                   {isDownloadingEasyInvoice ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-                  <span>{isDownloadingEasyInvoice ? 'Đang tra cứu & tải HĐ gốc M-Invoice...' : 'Tra cứu & tải HĐ gốc M-Invoice'}</span>
+                  <span>{isDownloadingEasyInvoice ? 'Đang kiểm tra HĐ gốc...' : 'Tra cứu & tải HĐ gốc M-Invoice'}</span>
                 </button>
                 <a
-                  href={buildDirectLookupUrl(
-                    'https://tracuuhoadon.minvoice.com.vn/tra-cuu-hoa-don',
-                    lookupDetails.lookupCode || effectiveInvoice.lookupCode,
-                    'MINVOICE',
-                    effectiveInvoice.nbmst
-                  )}
+                  href={`https://tracuuhoadon.minvoice.com.vn/tra-cuu-hoa-don?mst=${encodeURIComponent(String(effectiveInvoice.nbmst || '').trim())}&sbm=${encodeURIComponent(String(lookupDetails.lookupCode || effectiveInvoice.lookupCode || '').trim())}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-md border border-slate-700 text-slate-300 hover:bg-slate-800 transition-colors"
-                  title="Mở cổng tra cứu M-Invoice ở tab mới trên trình duyệt"
+                  onClick={handleOpenMinvoicePortal}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-md border border-slate-700 text-slate-300 hover:bg-slate-800 transition-colors cursor-pointer"
+                  title="Mở cổng tra cứu M-Invoice ở tab mới với MST và Số bảo mật được tự động điền sẵn"
                 >
                   <ExternalLink className="w-3.5 h-3.5 text-teal-400" />
                   <span>Mở cổng M-Invoice (tab mới)</span>
                 </a>
+                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border border-teal-700 bg-teal-900/40 text-teal-300 hover:bg-teal-800/60 cursor-pointer transition-colors shadow-xs">
+                  {isImportingMinvoicePdf ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileUp className="w-3.5 h-3.5" />}
+                  <span>{isImportingMinvoicePdf ? 'Đang nạp...' : 'Nạp PDF gốc'}</span>
+                  <input
+                    ref={minvoiceFileInputRef}
+                    type="file"
+                    accept=".pdf,application/pdf"
+                    className="hidden"
+                    disabled={isImportingMinvoicePdf}
+                    onChange={handleImportMinvoicePdf}
+                  />
+                </label>
               </div>
             ) : isThaiSonInvoice ? (
               <div className="inline-flex items-center gap-2 flex-wrap">

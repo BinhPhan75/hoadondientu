@@ -26,6 +26,8 @@ export type InvoiceProviderId =
   | 'THAISON'
   | 'CYBERBILL'
   | 'VNPAY'
+  | 'MINVOICE'
+  | 'VISNAM'
   | 'DEFAULT' 
   | string;
 
@@ -49,6 +51,8 @@ export function detectInvoiceProvider(
 
   // 1. Quét XML tìm domain hoặc từ khóa
   if (raw && typeof raw === 'string') {
+    if (/minvoice\.vn|minvoice\.com\.vn|tracuuhoadon\.minvoice|0106026495/i.test(raw)) return 'MINVOICE';
+    if (/vin-hoadon|visnam|0401569424/i.test(raw)) return 'VISNAM';
     if (/vnpayinvoice|0102182292/i.test(raw)) return 'VNPAY';
     if (/meinvoice\.vn|misa\.vn/i.test(raw)) return 'MISA';
     if (/sinvoice|vinvoice|viettel\.vn|vietteltelecom|viettel-invoice|0100109106/i.test(raw)) return 'VIETTEL';
@@ -63,6 +67,8 @@ export function detectInvoiceProvider(
     const msttcgpMatch = raw.match(/<(?:[a-zA-Z0-9_]+:)?MSTTCGP(?:\s+[^>]*)?>([\s\S]*?)<\/(?:[a-zA-Z0-9_]+:)?MSTTCGP>/i);
     if (msttcgpMatch && msttcgpMatch[1]) {
       const msttcgp = msttcgpMatch[1].replace(/<!\[CDATA\[|\]\]>/g, '').trim();
+      if (msttcgp.startsWith('0106026495')) return 'MINVOICE';
+      if (msttcgp.startsWith('0401569424')) return 'VISNAM';
       if (msttcgp === '0100684378') return 'VNPT';
       if (msttcgp === '0101243150') return 'MISA';
       if (msttcgp === '0100109106') return 'VIETTEL';
@@ -228,6 +234,28 @@ export function getProviderMeta(providerId?: string): ProviderMeta {
         color: '#0284c7',
         portalUrl: 'https://tracuu.cyberbill.vn',
         description: 'Hóa đơn điện tử CyberLotus CyberBill'
+      };
+    case 'MINVOICE':
+      return {
+        id: 'MINVOICE',
+        name: 'M-Invoice (minvoice.vn)',
+        shortName: 'M-Invoice',
+        domain: 'tracuuhoadon.minvoice.com.vn',
+        badge: 'M-Invoice',
+        color: '#0284c7',
+        portalUrl: 'https://tracuuhoadon.minvoice.com.vn/tra-cuu-hoa-don',
+        description: 'Giải pháp Hóa đơn điện tử M-Invoice (Công ty TNHH Hóa đơn điện tử M-Invoice)'
+      };
+    case 'VISNAM':
+      return {
+        id: 'VISNAM',
+        name: 'VIN-HOADON (Visnam)',
+        shortName: 'VIN-HOADON',
+        domain: 'tracuu.vin-hoadon.com',
+        badge: 'VIN-HOADON',
+        color: '#0891b2',
+        portalUrl: 'https://tracuu.vin-hoadon.com/tracuuhoadon/tracuuxacthuc/tracuuhd',
+        description: 'Hóa đơn điện tử VIN-HOADON (Công ty Cổ phần Thương mại VISNAM)'
       };
     default:
       return {
