@@ -2216,6 +2216,9 @@ export default function App() {
       <BatchDownloadModal
         isOpen={isBatchDownloadModalOpen}
         invoices={selectedInvoices.length > 0 ? selectedInvoices : filteredInvoices}
+        allInvoices={invoices}
+        account={account}
+        filters={filters}
         onClose={() => setIsBatchDownloadModalOpen(false)}
       />
 
