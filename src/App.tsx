@@ -1845,26 +1845,13 @@ export default function App() {
     }
   };
 
-  // Switching report tabs should fetch the selected invoice direction if not loaded yet.
-  // Pass the requested direction explicitly: React state updates are asynchronous.
+  // Chuyển tab báo cáo (Mua vào / Bán ra): Chỉ chuyển chế độ hiển thị xem dữ liệu, không tự động tải lại
   const selectReportTab = (type: 'purchase' | 'sold') => {
     setActiveReportTab(type);
-    // Sidebar 'both' is a query mode, not the currently visible report tab.
-    // Keep it selected so the combined result can be browsed without re-querying.
+    // Khi đang ở chế độ xem 'both', giữ nguyên để lọc hiển thị theo tab; nếu không thì cập nhật invoiceType
     setFilters(prev => prev.invoiceType === 'both'
       ? prev
       : ({ ...prev, invoiceType: type }));
-    const scope = `${account.taxCode?.trim() || ''}|${filters.fromDate}|${filters.toDate}`;
-    const wasQueried = queryScopeRef.current === scope && queriedReportScopesRef.current.has(`${scope}|${type}`);
-    if (account.taxCode?.trim() && !isRefreshing && !wasQueried) {
-      setConsoleLogs(prev => [...prev, {
-        id: Math.random().toString(36).substring(2, 9),
-        timestamp: new Date().toLocaleTimeString('vi-VN'),
-        level: 'step',
-        message: `[CHUYỂN BẢNG KÊ] Bắt đầu tải ${type === 'sold' ? 'BÁN RA' : 'MUA VÀO'} từ CQT cho kỳ ${filters.fromDate} → ${filters.toDate}.`
-      }]);
-      void handleRunCrawler(undefined, type);
-    }
   };
 
   // Handle Import XML/ZIP
@@ -2170,7 +2157,7 @@ export default function App() {
               <InvoiceTable
                 invoices={filteredInvoices}
                 selectedInvoices={selectedInvoices}
-                invoiceType={filters.invoiceType}
+                invoiceType={filters.invoiceType === 'both' ? activeReportTab : filters.invoiceType}
                 onToggleSelect={handleToggleSelect}
                 onToggleSelectAll={handleToggleSelectAll}
                 onViewDetail={(inv) => setSelectedInvoiceForDetail(inv)}
@@ -2178,7 +2165,7 @@ export default function App() {
                 onDownloadPdf={handleDownloadPdf}
                 onBatchDownloadSelected={() => setIsBatchDownloadModalOpen(true)}
                 onExportExcelSelected={() => handleExportExcel(selectedInvoices)}
-                onQuickSyncPeriod={handleRunCrawler}
+                onQuickSyncPeriod={() => handleRunCrawler(undefined, activeReportTab === 'sold' ? 'sold' : 'purchase')}
                 onQuickResetPeriod={handleResetFilters}
                 currentDateRange={{ from: filters.fromDate, to: filters.toDate }}
                 currentMst={account.taxCode}

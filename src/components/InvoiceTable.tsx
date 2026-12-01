@@ -135,7 +135,7 @@ export const InvoiceTable: React.FC<InvoiceTableProps> = ({
                             Danh sách hóa đơn đang trống
                           </p>
                           <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto leading-relaxed">
-                            Khi tải lại web, dữ liệu kết quả cũ đã được xóa sạch. Vui lòng nhập Mã số thuế, Mật khẩu, Captcha và nhấn nút <strong>"Bắt đầu truy xuất"</strong> ở menu bên trái để tải dữ liệu hóa đơn mua vào mới nhất từ Cổng Tổng cục Thuế.
+                            Khi tải lại web, dữ liệu kết quả cũ đã được xóa sạch. Vui lòng nhập Mã số thuế, Mật khẩu, Captcha và nhấn nút <strong>"Bắt đầu truy xuất"</strong> ở menu bên trái để tải dữ liệu hóa đơn {invoiceType === 'sold' ? 'bán ra' : invoiceType === 'both' ? 'mua vào & bán ra' : 'mua vào'} mới nhất từ Cổng Tổng cục Thuế.
                           </p>
                         </div>
 
@@ -146,7 +146,7 @@ export const InvoiceTable: React.FC<InvoiceTableProps> = ({
                               className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold transition-all shadow-2xs flex items-center gap-2 cursor-pointer"
                             >
                               <Search className="w-3.5 h-3.5" />
-                              <span>Tra cứu hóa đơn mua vào</span>
+                              <span>Tra cứu hóa đơn {invoiceType === 'sold' ? 'bán ra' : 'mua vào'}</span>
                             </button>
                           </div>
                         )}
@@ -158,7 +158,7 @@ export const InvoiceTable: React.FC<InvoiceTableProps> = ({
                         </div>
                         <div>
                           <p className="text-sm font-semibold text-slate-900">
-                            Không tìm thấy hóa đơn mua vào nào trong khoảng thời gian đã lọc
+                            Không tìm thấy hóa đơn {invoiceType === 'sold' ? 'bán ra' : 'mua vào'} nào trong khoảng thời gian đã lọc
                           </p>
                           <p className="text-xs text-slate-500 font-mono mt-1">
                             Kỳ tra cứu:{' '}

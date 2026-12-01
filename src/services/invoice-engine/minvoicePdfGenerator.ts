@@ -141,10 +141,17 @@ export async function generateMinvoicePdfFromXml(
   const fontsLoaded = loadUnicodeFonts();
   let fontName = 'times';
   if (fontsLoaded && regularFontBuffer && boldFontBuffer) {
-    pdfDoc.addFileToVFS('LiberationSerif-Regular.ttf', regularFontBuffer.toString('binary'));
+    const regularBinary = typeof Buffer !== 'undefined'
+      ? Buffer.from(regularFontBuffer).toString('binary')
+      : Array.from(regularFontBuffer, b => String.fromCharCode(b)).join('');
+    const boldBinary = typeof Buffer !== 'undefined'
+      ? Buffer.from(boldFontBuffer).toString('binary')
+      : Array.from(boldFontBuffer, b => String.fromCharCode(b)).join('');
+
+    pdfDoc.addFileToVFS('LiberationSerif-Regular.ttf', regularBinary);
     pdfDoc.addFont('LiberationSerif-Regular.ttf', 'LiberationSerif', 'normal');
 
-    pdfDoc.addFileToVFS('LiberationSerif-Bold.ttf', boldFontBuffer.toString('binary'));
+    pdfDoc.addFileToVFS('LiberationSerif-Bold.ttf', boldBinary);
     pdfDoc.addFont('LiberationSerif-Bold.ttf', 'LiberationSerif', 'bold');
 
     pdfDoc.addFont('LiberationSerif-Regular.ttf', 'LiberationSerif', 'italic');
@@ -326,7 +333,8 @@ export async function generateMinvoicePdfFromXml(
   // 6. Thông tin người mua
   const buyerName = parsed.nmten || 'Khách hàng không lấy hóa đơn / Mua lẻ';
   drawField('Tên người mua:', buyerName, true);
-  if (parsed.nmnguoimua) drawField('Họ tên người mua:', parsed.nmnguoimua);
+  const buyerContact = (parsed as any).nmnguoimua || parsed.nmtendv;
+  if (buyerContact) drawField('Họ tên người mua:', buyerContact);
   drawField('Mã số thuế:', parsed.nmmst || 'Không có MST');
   if (parsed.nmdchi) drawField('Địa chỉ:', parsed.nmdchi);
   drawField('Hình thức thanh toán:', parsed.htttoan || 'TM/CK');
