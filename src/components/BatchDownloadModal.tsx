@@ -222,7 +222,7 @@ export const BatchDownloadModal: React.FC<BatchDownloadModalProps> = ({
                 status: result.isOriginal ? 'success_original' : 'success_gdt',
                 statusText: result.isOriginal 
                   ? `Bản gốc (${result.sourceName})` 
-                  : 'Tệp xuất trực tiếp từ Cổng Thuế',
+                  : result.sourceName,
                 isOriginal: result.isOriginal,
                 sourceName: result.sourceName,
                 pdfBlob: result.pdfBlob,
@@ -672,7 +672,7 @@ export const BatchDownloadModal: React.FC<BatchDownloadModalProps> = ({
                         {item.status === 'success_gdt' && (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] bg-blue-100 text-blue-800 border border-blue-300 font-semibold" title="Bản thể hiện chuẩn Tổng cục Thuế (Nghị định 123/2020/NĐ-CP & Thông tư 78/2021/TT-BTC)">
                             <FileCheck className="w-3.5 h-3.5 text-blue-600" />
-                            <span>Chuẩn CQT</span>
+                            <span>{item.sourceName || 'Chuẩn CQT'}</span>
                           </span>
                         )}
 

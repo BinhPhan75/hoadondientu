@@ -301,8 +301,14 @@ export async function downloadSingleInvoiceForBatch(
  * Đóng gói toàn bộ Hóa đơn (PDF + XML), Bảng kê và Tờ khai vào 1 tệp ZIP duy nhất
  */
 export async function selectedInvoiceFiles(invoice: GDTInvoice, options: { includePdf: boolean; includeXml: boolean }, progress: Parameters<typeof downloadSingleInvoiceForBatch>[1]) {
-  const result = await downloadSingleInvoiceForBatch(invoice, progress, undefined, options.includePdf);
-  let pdfBlob = result.pdfBlob.type.includes('pdf') ? result.pdfBlob : undefined;
+  let result;
+  try {
+    result = await downloadSingleInvoiceForBatch(invoice, progress, undefined, options.includePdf);
+  } catch (error) {
+    if (!options.includePdf) throw error;
+    result = { pdfBlob: undefined, isOriginal: false, sourceName: '', pdfFileName: '', xmlContent: invoice.rawXml || '', xmlFileName: '' };
+  }
+  let pdfBlob = result.pdfBlob?.type.includes('pdf') ? result.pdfBlob : undefined;
   let xmlContent = options.includeXml ? result.xmlContent : '';
   async function unpack(blob: Blob) {
     if (blob.type.includes('xml')) xmlContent = await blob.text();
@@ -315,14 +321,43 @@ export async function selectedInvoiceFiles(invoice: GDTInvoice, options: { inclu
       if (new TextDecoder().decode(bytes.slice(0, 5)) === '%PDF-') pdfBlob = new Blob([bytes], { type: 'application/pdf' });
     }
     const xml = files.filter(file => /\.xml$/i.test(file.name));
-    if (options.includeXml && !xmlContent && xml.length === 1) xmlContent = await xml[0].async('string');
+    if (!xmlContent && xml.length === 1) xmlContent = await xml[0].async('string');
   }
-  await unpack(result.pdfBlob);
+  if (result.pdfBlob) await unpack(result.pdfBlob);
   if (options.includeXml && !xmlContent && result.isOriginal) {
     const session = JSON.parse(sessionStorage.getItem('gdt_session_tokens') || '{}');
     await unpack((await downloadGdtExport(invoice, session)).blob);
   }
-  if (options.includePdf && !pdfBlob) throw new Error('Nguồn hóa đơn chưa cung cấp PDF.');
+  if (options.includePdf && !pdfBlob) {
+    progress?.('generating_gdt', 'Đang xuất PDF từ bản hiển thị GDT...');
+    let detail = invoice;
+    const rawXml = xmlContent || invoice.rawXml;
+    if (rawXml) {
+      const { parseGDTInvoiceXml } = await import('../utils/xmlParser');
+      const parsed = parseGDTInvoiceXml(rawXml);
+      detail = { ...invoice, ...parsed, id: invoice.id, items: parsed.items?.length ? parsed.items : invoice.items };
+    } else {
+      const session = JSON.parse(sessionStorage.getItem('gdt_session_tokens') || '{}');
+      if (session.token) {
+        try {
+          const response = await fetch('/api/gdt/invoice-detail', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ invoice, token: session.token, cookieHeader: session.cookieHeader }),
+            signal: AbortSignal.timeout(45000)
+          });
+          if (response.ok) detail = (await response.json()).invoice || invoice;
+        } catch { /* The detail viewer can also display the previously loaded invoice. */ }
+      }
+    }
+    const { generateGdtPdfBytes } = await import('../utils/pdfExporter');
+    const bytes = await generateGdtPdfBytes(detail);
+    if (!bytes?.length) throw new Error('Không xuất được PDF từ bản hiển thị GDT.');
+    pdfBlob = new Blob([new Uint8Array(bytes)], { type: 'application/pdf' });
+    result.sourceName = 'Bản hiển thị GDT';
+    result.isOriginal = false;
+    result.pdfFileName = `HD_${invoice.khhdon}_${invoice.shdon}_GDT.pdf`;
+    xmlContent ||= detail.rawXml || '';
+  }
   if (options.includeXml && !xmlContent) throw new Error('Nguồn hóa đơn chưa cung cấp XML.');
   return { ...result, pdfBlob, xmlContent };
 }

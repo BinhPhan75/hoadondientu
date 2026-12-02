@@ -3,6 +3,7 @@ import html2canvas from 'html2canvas';
 import QRCode from 'qrcode';
 import { GDTInvoice } from '../types';
 import { generateOfficialInvoiceHtml } from './officialInvoiceHtml';
+import { prepareOriginalInvoiceHtml } from './prepareOriginalInvoiceHtml';
 
 /**
  * Generates an authentic QR Code Data URL for the invoice
@@ -167,30 +168,17 @@ export async function generateGdtPdfBytes(
   invoice: GDTInvoice,
   theme: 'red' | 'blue' = 'red'
 ): Promise<Uint8Array | null> {
-  let tempContainer: HTMLDivElement | null = null;
+  const frame = document.createElement('iframe');
   try {
-    const qrCode = await generateInvoiceQrCode(invoice);
-    const htmlString = generateOfficialInvoiceHtml(invoice, {
-      theme,
-      qrCodeDataUrl: qrCode,
-      showPrintControls: false,
-      templateId: 'DEFAULT'
-    });
-
-    const parser = new DOMParser();
-    const parsedDoc = parser.parseFromString(htmlString, 'text/html');
-    parsedDoc.querySelectorAll('script').forEach(s => s.remove());
-
-    tempContainer = document.createElement('div');
-    tempContainer.style.position = 'fixed';
-    tempContainer.style.left = '-9999px';
-    tempContainer.style.top = '0';
-    tempContainer.style.width = '820px';
-    tempContainer.style.background = '#ffffff';
-    tempContainer.innerHTML = (parsedDoc.head ? parsedDoc.head.innerHTML : '') + parsedDoc.body.innerHTML;
-    document.body.appendChild(tempContainer);
-
-    const targetElement = (tempContainer.querySelector('.main-page, .invoice-container, .print-page') as HTMLElement) || tempContainer;
+    frame.setAttribute('sandbox', 'allow-same-origin');
+    frame.setAttribute('aria-hidden', 'true');
+    frame.style.cssText = 'position:fixed;left:-10000px;top:0;width:820px;height:1120px;border:0';
+    const loaded = new Promise<void>(resolve => { frame.onload = () => resolve(); });
+    frame.srcdoc = prepareOriginalInvoiceHtml(generateOfficialInvoiceHtml(invoice, { theme, showPrintControls: false }));
+    document.body.appendChild(frame);
+    await loaded;
+    const targetElement = frame.contentDocument!.body;
+    await targetElement.ownerDocument.fonts.ready;
 
     const canvas = await html2canvas(targetElement, {
       scale: 1.8,
@@ -266,9 +254,7 @@ export async function generateGdtPdfBytes(
     console.error('[generateGdtPdfBytes] Lỗi xuất PDF chuẩn GDT:', err);
     return null;
   } finally {
-    if (tempContainer && document.body.contains(tempContainer)) {
-      document.body.removeChild(tempContainer);
-    }
+    frame.remove();
   }
 }
 
