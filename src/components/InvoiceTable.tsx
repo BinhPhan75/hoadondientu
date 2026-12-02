@@ -572,7 +572,7 @@ export const InvoiceTable: React.FC<InvoiceTableProps> = ({
 
       {/* Floating Bottom Selection Toolbar */}
       {selectedInvoices.length > 0 && (
-        <div className="fixed bottom-5 right-6 z-40 bg-slate-900/95 backdrop-blur-md text-white px-4 py-2.5 rounded-xl shadow-xl border border-slate-800 flex items-center gap-4 animate-in fade-in slide-in-from-bottom-2 duration-150 text-xs">
+        <div className="fixed bottom-5 left-2 right-2 sm:left-auto sm:right-6 z-40 bg-slate-900/95 backdrop-blur-md text-white px-4 py-2.5 rounded-xl shadow-xl border border-slate-800 flex flex-wrap items-center gap-3 animate-in fade-in slide-in-from-bottom-2 duration-150 text-xs">
           <div className="flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
             <span>
@@ -587,7 +587,7 @@ export const InvoiceTable: React.FC<InvoiceTableProps> = ({
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={() => onViewDetail(selectedInvoices[0])}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs font-medium transition-colors border border-slate-700 cursor-pointer shadow-2xs"
@@ -595,6 +595,15 @@ export const InvoiceTable: React.FC<InvoiceTableProps> = ({
             >
               <FileText className="w-3.5 h-3.5 text-blue-400" />
               <span>Mở PDF</span>
+            </button>
+            <button
+              type="button"
+              onClick={onBatchDownloadSelected}
+              title="Tải các hóa đơn đã chọn trong một tệp ZIP"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
+            >
+              <FolderArchive className="h-3.5 w-3.5" />
+              Tải hóa đơn hàng loạt
             </button>
 
             <button
