@@ -874,9 +874,16 @@ app.post('/api/gdt/invoice-detail', async (req, res) => {
       if (!bodyToken) return res.sendStatus(401);
       const headers = { Authorization: tokenHeader, ...(bodyCookie ? { Cookie: bodyCookie } : {}) };
       const result = await fetchGdtInvoiceXml(invoice, headers, undefined, true);
-      if (!result.xml || !result.originalBytes) return res.sendStatus(404);
+      if (!result.originalBytes || !result.exportType) {
+        const detail = await fetchGdtInvoiceDetail(invoice, headers);
+        const original = detail && mergeGdtInvoiceDetail({ ...invoice, rawXml: undefined }, detail).rawXml;
+        if (typeof original === 'string' && /<(?:[\w.-]+:)?DLHDon(?:\s|>)/i.test(original)) {
+          return res.type('application/xml').send(original);
+        }
+        return res.status(404).json({ message: 'GDT có thể hiển thị dữ liệu hóa đơn nhưng chưa cung cấp tệp gốc để tải.' });
+      }
       const bytes = Buffer.from(result.originalBytes);
-      return res.type(bytes[0] === 0x50 && bytes[1] === 0x4b ? 'application/zip' : 'application/xml').send(bytes);
+      return res.type(result.exportType).send(bytes);
     }
     const [detailRes, xmlExportRes] = await Promise.allSettled([
       fetchGdtInvoiceDetail(invoice, gdtHeaders),

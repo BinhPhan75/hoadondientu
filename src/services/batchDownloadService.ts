@@ -356,7 +356,7 @@ export async function createBatchDownloadZip(
       // Thêm PDF
       if (item.pdfBlob) {
         const suffix = item.isOriginal ? '_GocNCC' : '_ChuanCQT';
-        const extension = item.isOriginal ? 'pdf' : item.pdfBlob.type.includes('zip') ? 'zip' : 'xml';
+        const extension = item.isOriginal || item.pdfBlob.type.includes('pdf') ? 'pdf' : item.pdfBlob.type.includes('zip') ? 'zip' : 'xml';
         if (zip.file(folderPath + baseFileName + suffix + '.' + extension) || zip.file(folderPath + baseFileName + '.xml')) {
           baseFileName += '_' + (i + 1);
         }

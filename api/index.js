@@ -10351,25 +10351,42 @@ async function fetchGdtInvoiceXml(invoice, headers, signal, includeOriginal = fa
       }
       const bytes = new Uint8Array(await response.arrayBuffer());
       if (!bytes.byteLength) return null;
+      if (includeOriginal && new TextDecoder().decode(bytes.subarray(0, 5)) === "%PDF-") {
+        return { xml: "", originalBytes: bytes, exportType: "application/pdf", status: response.status, contentType, bytes: bytes.length, url };
+      }
       const xml = await readXmlFromExport(bytes, contentType);
-      return { xml, status: response.status, contentType, bytes: bytes.byteLength, url, originalBytes: includeOriginal ? bytes : void 0 };
+      const isZip = bytes[0] === 80 && bytes[1] === 75;
+      let hasDocument = Boolean(xml);
+      if (includeOriginal && isZip && !hasDocument) {
+        const archive = await JSZip5.loadAsync(bytes);
+        hasDocument = Object.values(archive.files).some((entry) => !entry.dir && /\.(pdf|html?)$/i.test(entry.name));
+      }
+      return {
+        xml,
+        status: response.status,
+        contentType,
+        bytes: bytes.byteLength,
+        url,
+        originalBytes: includeOriginal && hasDocument ? bytes : void 0,
+        exportType: isZip ? "application/zip" : "application/xml"
+      };
     } catch {
       return null;
     }
   };
   const primaryShdon = String(invoice.shdon || "");
   let res = await tryFetchXml(primaryShdon);
-  if (!res || !res.xml) {
+  if (!res?.xml && !res?.originalBytes) {
     if (primaryShdon.startsWith("0")) {
       const unpadded = String(Number(primaryShdon) || primaryShdon.replace(/^0+/, ""));
       if (unpadded && unpadded !== primaryShdon) {
         const alt = await tryFetchXml(unpadded);
-        if (alt && alt.xml) res = alt;
+        if (alt?.xml || alt?.originalBytes) res = alt;
       }
     } else if (primaryShdon.length < 7) {
       const padded = primaryShdon.padStart(7, "0");
       const alt = await tryFetchXml(padded);
-      if (alt && alt.xml) res = alt;
+      if (alt?.xml || alt?.originalBytes) res = alt;
     }
   }
   const finalRes = res || { xml: "", status: 0, contentType: "", bytes: 0, url: `${getInvoiceEndpoint(invoice, "export-xml")}?${getInvoiceParams(invoice).toString()}` };
@@ -11171,9 +11188,16 @@ app.post("/api/gdt/invoice-detail", async (req, res) => {
       if (!bodyToken) return res.sendStatus(401);
       const headers = { Authorization: tokenHeader, ...bodyCookie ? { Cookie: bodyCookie } : {} };
       const result = await fetchGdtInvoiceXml(invoice, headers, void 0, true);
-      if (!result.xml || !result.originalBytes) return res.sendStatus(404);
+      if (!result.originalBytes || !result.exportType) {
+        const detail2 = await fetchGdtInvoiceDetail(invoice, headers);
+        const original = detail2 && mergeGdtInvoiceDetail({ ...invoice, rawXml: void 0 }, detail2).rawXml;
+        if (typeof original === "string" && /<(?:[\w.-]+:)?DLHDon(?:\s|>)/i.test(original)) {
+          return res.type("application/xml").send(original);
+        }
+        return res.status(404).json({ message: "GDT c\xF3 th\u1EC3 hi\u1EC3n th\u1ECB d\u1EEF li\u1EC7u h\xF3a \u0111\u01A1n nh\u01B0ng ch\u01B0a cung c\u1EA5p t\u1EC7p g\u1ED1c \u0111\u1EC3 t\u1EA3i." });
+      }
       const bytes = Buffer.from(result.originalBytes);
-      return res.type(bytes[0] === 80 && bytes[1] === 75 ? "application/zip" : "application/xml").send(bytes);
+      return res.type(result.exportType).send(bytes);
     }
     const [detailRes, xmlExportRes] = await Promise.allSettled([
       fetchGdtInvoiceDetail(invoice, gdtHeaders),

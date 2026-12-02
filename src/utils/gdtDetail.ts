@@ -114,6 +114,7 @@ function findInvoiceDocument(source: any, seen = new Set<any>(), depth = 0): str
 
 export type GdtXmlExportResult = {
   originalBytes?: Uint8Array;
+  exportType?: string;
   xml: string;
   status: number;
   contentType: string;
@@ -157,8 +158,19 @@ export async function fetchGdtInvoiceXml(
       }
       const bytes = new Uint8Array(await response.arrayBuffer());
       if (!bytes.byteLength) return null;
+      if (includeOriginal && new TextDecoder().decode(bytes.subarray(0, 5)) === '%PDF-') {
+        return { xml: '', originalBytes: bytes, exportType: 'application/pdf', status: response.status, contentType, bytes: bytes.length, url };
+      }
       const xml = await readXmlFromExport(bytes, contentType);
-      return { xml, status: response.status, contentType, bytes: bytes.byteLength, url, originalBytes: includeOriginal ? bytes : undefined };
+      const isZip = bytes[0] === 0x50 && bytes[1] === 0x4b;
+      let hasDocument = Boolean(xml);
+      if (includeOriginal && isZip && !hasDocument) {
+        const archive = await JSZip.loadAsync(bytes);
+        hasDocument = Object.values(archive.files).some(entry => !entry.dir && /\.(pdf|html?)$/i.test(entry.name));
+      }
+      return { xml, status: response.status, contentType, bytes: bytes.byteLength, url,
+        originalBytes: includeOriginal && hasDocument ? bytes : undefined,
+        exportType: isZip ? 'application/zip' : 'application/xml' };
     } catch {
       return null;
     }
@@ -166,17 +178,17 @@ export async function fetchGdtInvoiceXml(
 
   const primaryShdon = String(invoice.shdon || '');
   let res = await tryFetchXml(primaryShdon);
-  if (!res || !res.xml) {
+  if (!res?.xml && !res?.originalBytes) {
     if (primaryShdon.startsWith('0')) {
       const unpadded = String(Number(primaryShdon) || primaryShdon.replace(/^0+/, ''));
       if (unpadded && unpadded !== primaryShdon) {
         const alt = await tryFetchXml(unpadded);
-        if (alt && alt.xml) res = alt;
+        if (alt?.xml || alt?.originalBytes) res = alt;
       }
     } else if (primaryShdon.length < 7) {
       const padded = primaryShdon.padStart(7, '0');
       const alt = await tryFetchXml(padded);
-      if (alt && alt.xml) res = alt;
+      if (alt?.xml || alt?.originalBytes) res = alt;
     }
   }
 
