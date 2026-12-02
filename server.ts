@@ -870,6 +870,14 @@ app.post('/api/gdt/invoice-detail', async (req, res) => {
     const gdtHeaders = { Authorization: tokenHeader, ...(cookieHeader ? { Cookie: cookieHeader } : {}) };
     
     // Fetch both JSON detail and XML export in parallel to halve response time
+    if (req.body.originalExport === true) {
+      if (!bodyToken) return res.sendStatus(401);
+      const headers = { Authorization: tokenHeader, ...(bodyCookie ? { Cookie: bodyCookie } : {}) };
+      const result = await fetchGdtInvoiceXml(invoice, headers, undefined, true);
+      if (!result.xml || !result.originalBytes) return res.sendStatus(404);
+      const bytes = Buffer.from(result.originalBytes);
+      return res.type(bytes[0] === 0x50 && bytes[1] === 0x4b ? 'application/zip' : 'application/xml').send(bytes);
+    }
     const [detailRes, xmlExportRes] = await Promise.allSettled([
       fetchGdtInvoiceDetail(invoice, gdtHeaders),
       fetchGdtInvoiceXml(invoice, gdtHeaders)
@@ -3232,7 +3240,6 @@ app.all('/api/minvoice/download-pdf', async (req, res) => {
     }
 
     let buffer: Buffer | null = null;
-    let xmlText = '';
 
     // Bước 1: Nếu có recaptchaToken hoặc thử tải PDF trực tiếp từ cổng M-Invoice
     if (recaptchaToken) {
@@ -3269,53 +3276,6 @@ app.all('/api/minvoice/download-pdf', async (req, res) => {
       }
     }
 
-    // Bước 2: Tự động tải XML gốc qua DownloadXml (Cổng M-Invoice cho phép tải trực tiếp không cần captcha)
-    // Sau đó kết xuất bản thể hiện PDF chuẩn M-Invoice (minvoice.vn) đầy đủ màu sắc, logo, con dấu và hàng hóa
-    if (!buffer) {
-      try {
-        const downloadXmlUrl = `https://tracuuhoadon.minvoice.com.vn/api/Search/DownloadXml?masothue=${encodeURIComponent(
-          sellerTaxCode
-        )}&sobaomat=${encodeURIComponent(lookupCode)}`;
-
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 20000);
-
-        const xmlResp = await fetch(downloadXmlUrl, {
-          method: 'GET',
-          headers: {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
-            'Referer': 'https://tracuuhoadon.minvoice.com.vn/',
-          },
-          signal: controller.signal
-        });
-        clearTimeout(timeout);
-
-        if (xmlResp.ok) {
-          const zipArrayBuf = await xmlResp.arrayBuffer();
-          const zip = await JSZip.loadAsync(Buffer.from(zipArrayBuf));
-          for (const [filename, file] of Object.entries(zip.files)) {
-            if (filename.endsWith('.xml') && !file.dir) {
-              xmlText = await file.async('text');
-              break;
-            }
-          }
-
-          if (xmlText && xmlText.length > 100) {
-            const { generateMinvoicePdfFromXml } = await import('./src/services/invoice-engine/minvoicePdfGenerator');
-            const pdfBytes = await generateMinvoicePdfFromXml(xmlText, {
-              lookupCode,
-              sellerTaxCode
-            });
-            if (pdfBytes && pdfBytes.length > 500) {
-              buffer = Buffer.from(pdfBytes);
-            }
-          }
-        }
-      } catch (xmlErr: any) {
-        console.warn('[M-Invoice DownloadXml]', xmlErr?.message);
-      }
-    }
-
     if (!buffer || buffer.length < 500 || !buffer.subarray(0, 10).toString('latin1').includes('%PDF')) {
       const portalUrl = `https://tracuuhoadon.minvoice.com.vn/tra-cuu-hoa-don?mst=${encodeURIComponent(sellerTaxCode)}&sbm=${encodeURIComponent(lookupCode)}`;
       return res.status(422).json({
@@ -3334,7 +3294,6 @@ app.all('/api/minvoice/download-pdf', async (req, res) => {
         success: true,
         filename,
         pdfBase64: buffer.toString('base64'),
-        xmlContent: xmlText || undefined,
         sourceUrl: 'https://tracuuhoadon.minvoice.com.vn'
       });
     }

@@ -525,7 +525,7 @@ export const InvoiceTable: React.FC<InvoiceTableProps> = ({
                                 : isEasyInvoice
                                 ? `Tra cứu Softdreams EasyInvoice (Mã: ${sanitizedLookupCode || ''})`
                                 : isMinvoice
-                                ? `Tra cứu & tải hóa đơn gốc M-Invoice (MST: ${inv.nbmst || ''}${sanitizedLookupCode ? `, Số bảo mật: ${sanitizedLookupCode}` : ''})`
+                                ? 'Tra cứu hóa đơn gốc M-Invoice'
                                 : isVnpay
                                 ? (isVcb 
                                     ? `Tra cứu hóa đơn Vietcombank / VNPAY (MST: ${inv.nbmst || ''}${sanitizedLookupCode ? `, Mã: ${sanitizedLookupCode}` : ''})`

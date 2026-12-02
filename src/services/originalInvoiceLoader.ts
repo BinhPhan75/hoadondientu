@@ -25,7 +25,8 @@ export async function loadOriginalInvoice(invoice: GDTInvoice): Promise<Blob> {
   // Providers that had legacy mock/error caches use versioned keys
   const cacheKey = provider === 'THAISON'
     ? baseCacheKey + '|thai-son-identity-v6'
-    : provider === 'MISA' || provider === 'MINVOICE'
+    : provider === 'MINVOICE' ? baseCacheKey + '|minvoice-issuer-v7'
+    : provider === 'MISA'
       ? baseCacheKey + '|verified-original-v5' : baseCacheKey;
   const xmlLookup = invoice.rawXml ? extractLookupDetailsFromXml(invoice.rawXml) : { lookupCode: '', lookupUrl: '' };
   const sellerPortal = provider === 'THAISON' ? lookupPortalForSeller(invoice.nbmst) : undefined;

@@ -8,12 +8,11 @@
  */
 
 import JSZip from 'jszip';
+import { downloadGdtExport } from './gdtOriginalExport';
 import * as XLSX from 'xlsx';
 import { GDTInvoice, GDTAccountConfig, FilterParams } from '../types';
 import { resolveInvoiceProvider } from '../utils/providerRouting';
 import { extractLookupDetailsFromXml } from '../utils/xmlParser';
-import { generateGDTInvoiceXml } from '../utils/xmlGenerator';
-import { generateGdtPdfBytes } from '../utils/pdfExporter';
 import { getInvoiceOriginalCacheKey, readCachedOriginalPdf, writeCachedOriginalPdf } from '../utils/invoiceOriginalCache';
 import { minvoicePdfCacheKey } from './minvoicePdfImport';
 import { loadOriginalInvoice } from './originalInvoiceLoader';
@@ -90,22 +89,16 @@ export async function downloadSingleInvoiceForBatch(
   const provider = resolveInvoiceProvider(invoice) || 'DEFAULT';
   const cleanShd = String(invoice.shdon || '1').padStart(7, '0');
   const baseName = `HD_${invoice.khhdon || 'HD'}_${cleanShd}_${invoice.nbmst || 'MST'}`;
-  const xmlContent = invoice.rawXml || generateGDTInvoiceXml(invoice);
+  const xmlContent = invoice.rawXml || '';
   const xmlFileName = `${baseName}.xml`;
 
   // Bước 1: Kiểm tra cache trong IndexedDB
   onStatusChange?.('checking_cache', 'Kiểm tra bộ nhớ đệm...');
   try {
     const cacheKey = getInvoiceOriginalCacheKey(invoice);
-    const candidateKeys = [
-      cacheKey,
-      cacheKey + '|verified-original-v6',
-      cacheKey + '|verified-original-v5',
-      cacheKey + '|thai-son-identity-v6'
-    ];
-    if (provider === 'MINVOICE') {
-      candidateKeys.unshift(minvoicePdfCacheKey(invoice));
-    }
+    const candidateKeys = provider === 'MINVOICE' ? [minvoicePdfCacheKey(invoice)]
+      : provider === 'MISA' ? [cacheKey + '|verified-original-v5']
+      : provider === 'THAISON' ? [cacheKey + '|thai-son-identity-v6'] : [cacheKey];
 
     for (const key of candidateKeys) {
       const cached = await readCachedOriginalPdf(key).catch(() => null);
@@ -143,23 +136,8 @@ export async function downloadSingleInvoiceForBatch(
   const sellerTaxCode = String(invoice.nbmst || '').trim();
 
   try {
-    // 2.1 M-INVOICE: Nếu có XML thì render trực tiếp PDF chuẩn M-Invoice hoặc tải từ server
     if (provider === 'MINVOICE') {
-      if (xmlContent && xmlContent.length > 50) {
-        try {
-          const { generateMinvoicePdfFromXml } = await import('./invoice-engine/minvoicePdfGenerator');
-          const pdfBytes = await generateMinvoicePdfFromXml(xmlContent, {
-            lookupCode,
-            sellerTaxCode
-          });
-          if (pdfBytes && pdfBytes.length > 500) {
-            originalBlob = new Blob([pdfBytes], { type: 'application/pdf' });
-            sourceName = 'M-Invoice (minvoice.vn)';
-          }
-        } catch {}
-      }
-
-      if (!originalBlob && sellerTaxCode && lookupCode) {
+      if (sellerTaxCode && lookupCode) {
         try {
           const { fetchMinvoiceInvoicePdf } = await import('./minvoiceClient');
           const res = await fetchMinvoiceInvoicePdf({
@@ -253,7 +231,7 @@ export async function downloadSingleInvoiceForBatch(
       } catch {}
     }
     // 2.5 Các nhà cung cấp khác (MISA, BKAV, 4SI...): Gọi qua loadOriginalInvoice
-    else if (['MISA', 'BKAV', '4SI', 'CYBERBILL', 'WININVOICE'].includes(provider)) {
+    else if (provider !== 'DEFAULT' && provider !== 'UNKNOWN' && provider !== 'GENERIC') {
       try {
         const b = await loadOriginalInvoice(invoice);
         if (b && b.size > 500 && b.type.includes('application/pdf')) {
@@ -270,10 +248,10 @@ export async function downloadSingleInvoiceForBatch(
   }
 
   // Nếu lấy được bản gốc thành công -> Lưu cache & Trả về
-  if (originalBlob && originalBlob.size > 500) {
+  if (originalBlob && (await originalBlob.slice(0, 5).text()) === '%PDF-') {
     const pdfFileName = `${baseName}_GocNCC.pdf`;
     try {
-      await writeCachedOriginalPdf(getInvoiceOriginalCacheKey(invoice), originalBlob);
+      await writeCachedOriginalPdf(provider === 'MINVOICE' ? minvoicePdfCacheKey(invoice) : getInvoiceOriginalCacheKey(invoice), originalBlob);
     } catch {}
     onStatusChange?.('success_original', `Đã tải bản gốc thành công (${sourceName})`);
     return {
@@ -290,57 +268,13 @@ export async function downloadSingleInvoiceForBatch(
     throw new Error('Tiến trình bị hủy bởi người dùng.');
   }
 
-  // Bước 3: FALLBACK BẢN CHUẨN TỔNG CỤC THUẾ (Decree 123 / Circular 78)
-  // "trường hợp không lấy được hđ gốc thì tải bản chuẩn của tổng cục thuế: tuyệt đối không sử dụng mẫu do phần mềm tự sinh"
-  onStatusChange?.('generating_gdt', 'Tạo bản chuẩn Tổng cục Thuế (NĐ 123/2020 & TT 78/2021)...');
-  let gdtPdfBlob: Blob | null = null;
-
-  // Thử tạo qua server endpoint trước
-  try {
-    const srvResp = await fetch('/api/invoice-downloader/download?format=binary', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(10000),
-      body: JSON.stringify({
-        xml: xmlContent,
-        forceFallback: true
-      })
-    });
-    if (srvResp.ok) {
-      const b = await srvResp.blob();
-      const head = await b.slice(0, 10).text().catch(() => '');
-      if (head.startsWith('%PDF-') && b.size > 500) {
-        gdtPdfBlob = b;
-      }
-    }
-  } catch {}
-
-  // Nếu server bận hoặc lỗi, tự động xuất qua client generator generateGdtPdfBytes
-  if (!gdtPdfBlob) {
-    try {
-      const gdtBytes = await generateGdtPdfBytes(invoice, 'red');
-      if (gdtBytes && gdtBytes.length > 500) {
-        gdtPdfBlob = new Blob([gdtBytes], { type: 'application/pdf' });
-      }
-    } catch (clientErr: any) {
-      console.warn('[BatchDownload] Lỗi client generateGdtPdfBytes:', clientErr?.message);
-    }
-  }
-
-  if (!gdtPdfBlob || gdtPdfBlob.size < 500) {
-    throw new Error('Không thể tạo bản PDF chuẩn Tổng cục Thuế cho hóa đơn này.');
-  }
-
-  const pdfFileName = `${baseName}_ChuanGDT.pdf`;
-  onStatusChange?.('success_gdt', 'Đã tạo bản chuẩn Tổng cục Thuế (NĐ 123 & TT 78)');
-
+  onStatusChange?.('generating_gdt', 'Đang tải tệp xuất từ Cổng Thuế...');
+  const session = JSON.parse(sessionStorage.getItem('gdt_session_tokens') || '{}');
+  const { blob, extension } = await downloadGdtExport(invoice, session, signal);
+  onStatusChange?.('success_gdt', 'Đã nhận tệp gốc từ Cổng Thuế.');
   return {
-    pdfBlob: gdtPdfBlob,
-    isOriginal: false,
-    sourceName: 'Bản chuẩn Tổng cục Thuế (NĐ 123 & TT 78)',
-    pdfFileName,
-    xmlContent,
-    xmlFileName
+    pdfBlob: blob, isOriginal: false, sourceName: 'Tệp xuất từ Cổng Thuế',
+    pdfFileName: baseName + '_GDT.' + extension, xmlContent: '', xmlFileName
   };
 }
 
@@ -422,14 +356,16 @@ export async function createBatchDownloadZip(
       // Thêm PDF
       if (item.pdfBlob) {
         const suffix = item.isOriginal ? '_GocNCC' : '_ChuanCQT';
-        const pdfName = `${folderPath}${baseFileName}${suffix}.pdf`;
+        const extension = item.isOriginal ? 'pdf' : item.pdfBlob.type.includes('zip') ? 'zip' : 'xml';
+        if (zip.file(folderPath + baseFileName + suffix + '.' + extension) || zip.file(folderPath + baseFileName + '.xml')) {
+          baseFileName += '_' + (i + 1);
+        }
+        const pdfName = `${folderPath}${baseFileName}${suffix}.${extension}`;
         zip.file(pdfName, item.pdfBlob);
       }
 
       // Thêm XML
-      const xmlData = item.xmlContent || inv.rawXml || generateGDTInvoiceXml(inv);
-      const xmlName = `${folderPath}${baseFileName}.xml`;
-      zip.file(xmlName, xmlData);
+      if (item.isOriginal && item.xmlContent) zip.file(folderPath + baseFileName + '.xml', item.xmlContent);
     }
   }
 

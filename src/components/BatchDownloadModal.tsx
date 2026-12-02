@@ -222,7 +222,7 @@ export const BatchDownloadModal: React.FC<BatchDownloadModalProps> = ({
                 status: result.isOriginal ? 'success_original' : 'success_gdt',
                 statusText: result.isOriginal 
                   ? `Bản gốc (${result.sourceName})` 
-                  : 'Bản chuẩn CQT (NĐ 123/TT 78)',
+                  : 'Tệp xuất trực tiếp từ Cổng Thuế',
                 isOriginal: result.isOriginal,
                 sourceName: result.sourceName,
                 pdfBlob: result.pdfBlob,

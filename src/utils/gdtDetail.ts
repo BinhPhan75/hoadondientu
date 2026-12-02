@@ -113,6 +113,7 @@ function findInvoiceDocument(source: any, seen = new Set<any>(), depth = 0): str
 }
 
 export type GdtXmlExportResult = {
+  originalBytes?: Uint8Array;
   xml: string;
   status: number;
   contentType: string;
@@ -123,7 +124,8 @@ export type GdtXmlExportResult = {
 export async function fetchGdtInvoiceXml(
   invoice: GdtInvoiceKey,
   headers: Record<string, string>,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  includeOriginal = false
 ): Promise<GdtXmlExportResult> {
   if (!invoice.nbmst || !invoice.khhdon || !invoice.shdon) {
     return { xml: '', status: 0, contentType: '', bytes: 0, url: '' };
@@ -156,7 +158,7 @@ export async function fetchGdtInvoiceXml(
       const bytes = new Uint8Array(await response.arrayBuffer());
       if (!bytes.byteLength) return null;
       const xml = await readXmlFromExport(bytes, contentType);
-      return { xml, status: response.status, contentType, bytes: bytes.byteLength, url };
+      return { xml, status: response.status, contentType, bytes: bytes.byteLength, url, originalBytes: includeOriginal ? bytes : undefined };
     } catch {
       return null;
     }

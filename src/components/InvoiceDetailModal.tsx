@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { GDTInvoice } from '../types';
 import { generateGDTInvoiceXml } from '../utils/xmlGenerator';
-import { generateInvoiceQrCode, exportInvoiceToPdfFile } from '../utils/pdfExporter';
+import { generateInvoiceQrCode } from '../utils/pdfExporter';
 import { 
   getProviderMeta, 
   extractLookupDetails, 
@@ -46,6 +46,7 @@ import { SaigonCoopCaptchaModal } from './SaigonCoopCaptchaModal';
 import { prepareEasyInvoiceHtml } from '../utils/easyInvoicePrint';
 import { useNotification } from '../context/NotificationContext';
 import { fetchMinvoiceInvoicePdf } from '../services/minvoiceClient';
+import { downloadGdtExport } from '../services/gdtOriginalExport';
 import { minvoicePdfCacheKey } from '../services/minvoicePdfImport';
 import { readCachedOriginalPdf, writeCachedOriginalPdf } from '../utils/invoiceOriginalCache';
 import { InvoicePdfViewer } from './InvoicePdfViewer';
@@ -238,7 +239,7 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
     const code = String(lookupDetails.lookupCode || effectiveInvoice?.lookupCode || '').trim();
     if (code && navigator.clipboard) {
       navigator.clipboard.writeText(code).catch(() => {});
-      setCopiedLookupToast(`Đã tự động điền & sao chép Số bảo mật: ${code}`);
+      setCopiedLookupToast('Đã sao chép mã tra cứu.');
       setTimeout(() => setCopiedLookupToast(null), 5000);
     }
   };
@@ -494,14 +495,14 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
     setIsExportingPdf(true);
     toast.info('Đang xử lý hóa đơn...', 'Thông Báo');
     try {
-      // The fallback must never auto-select a supplier template. Supplier
-      // templates are only used for genuine provider originals above.
-      const success = await exportInvoiceToPdfFile(effectiveInvoice, null, undefined, 'red', 'DEFAULT');
-      if (success) {
-        toast.success('Đã tải PDF Tổng cục thuế thành công!');
-      }
+      const { blob, extension } = await downloadGdtExport(effectiveInvoice, { token, cookieHeader });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = `GDT_${effectiveInvoice.khhdon}_${effectiveInvoice.shdon}.${extension}`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000);
     } catch (err: any) {
-      toast.error(`Không thể tạo bản PDF Tổng cục thuế: ${err?.message || String(err)}`);
+      toast.error(err?.message || 'Không thể tải tệp từ Cổng Thuế.');
     } finally {
       setIsExportingPdf(false);
     }
@@ -1012,23 +1013,6 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
         }
       }
 
-      // 1b. Nếu chưa có PDF từ API nhưng có XML gốc của hóa đơn, kết xuất trực tiếp bản thể hiện chuẩn M-Invoice
-      if (!resultBlob && target.rawXml && target.rawXml.length > 50) {
-        try {
-          const { generateMinvoicePdfFromXml } = await import('../services/invoice-engine/minvoicePdfGenerator');
-          const pdfBytes = await generateMinvoicePdfFromXml(target.rawXml, {
-            lookupCode,
-            sellerTaxCode
-          });
-          if (pdfBytes && pdfBytes.length > 500) {
-            resultBlob = new Blob([pdfBytes], { type: 'application/pdf' });
-          }
-        } catch (localErr: any) {
-          console.warn('[Minvoice Local Render]', localErr?.message);
-        }
-      }
-
-      // 2. Nếu có tệp PDF gốc thực sự từ M-Invoice (từ API, cache hoặc từ XML gốc)
       if (resultBlob) {
         if (openInvoiceIdRef.current !== target.id || originalLoadSequence.current !== sequence) return;
 
@@ -1060,7 +1044,7 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
         }
         window.open(portalUrl, '_blank', 'noopener,noreferrer');
         setEasyInvoiceDownloadStatus('Đã mở Cổng M-Invoice trong tab mới và tự động điền MST & Số bảo mật. Hãy bấm "Tra cứu" để tải PDF gốc, sau đó bấm "Nạp PDF gốc" để lưu vào phần mềm.');
-        setCopiedLookupToast(`Đã tự động điền & sao chép Số bảo mật: ${lookupCode}`);
+        setCopiedLookupToast('Đã sao chép mã tra cứu.');
         setTimeout(() => setCopiedLookupToast(null), 5000);
       }
     } catch (error: any) {
@@ -2565,20 +2549,6 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
               </div>
             ) : isMinvoiceInvoice ? (
               <div className="inline-flex items-center gap-2 flex-wrap">
-                {String(lookupDetails.lookupCode || effectiveInvoice.lookupCode || '').trim() && (
-                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-md border border-teal-800 bg-teal-950/60 text-teal-200">
-                    <span className="text-teal-400">Số bảo mật:</span>
-                    <strong className="font-mono text-teal-100">{String(lookupDetails.lookupCode || effectiveInvoice.lookupCode || '').trim()}</strong>
-                    <button
-                      type="button"
-                      onClick={() => handleCopyCode(String(lookupDetails.lookupCode || effectiveInvoice.lookupCode || '').trim(), 'Số bảo mật')}
-                      className="p-0.5 hover:text-white text-teal-300 ml-0.5 transition-colors cursor-pointer"
-                      title="Sao chép Số bảo mật"
-                    >
-                      <Copy className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                )}
                 <button
                   type="button"
                   onClick={() => void handleMinvoiceDownload(false)}
@@ -2687,7 +2657,7 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
               onClick={handleDownloadPdfFile}
               disabled={isExportingPdf}
               className="inline-flex items-center gap-1.5 rounded-md border border-blue-600 bg-blue-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-600 disabled:opacity-60 disabled:cursor-not-allowed transition-all shadow-xs cursor-pointer"
-              title="Tải bản thể hiện PDF từ dữ liệu Cổng Tổng cục thuế"
+              title="Tải tệp do Cổng Thuế xuất"
             >
               {isExportingPdf ? (
                 <>
@@ -2697,7 +2667,7 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
               ) : (
                 <>
                   <Download className="h-3.5 w-3.5" />
-                  <span>Tải PDF Tổng cục thuế</span>
+                  <span>Tải bản từ Cổng Thuế</span>
                 </>
               )}
             </button>
