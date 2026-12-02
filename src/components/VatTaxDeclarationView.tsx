@@ -16,6 +16,7 @@ import { GDTAccountConfig, GDTInvoice, FilterParams } from '../types';
 import { exportInvoicesToExcel } from '../utils/excelExporter';
 
 interface VatTaxDeclarationViewProps {
+  onOpenConfig: () => void;
   invoices: GDTInvoice[];
   account: GDTAccountConfig;
   filters: FilterParams;
@@ -24,6 +25,7 @@ interface VatTaxDeclarationViewProps {
 }
 
 export const VatTaxDeclarationView: React.FC<VatTaxDeclarationViewProps> = ({
+  onOpenConfig,
   invoices,
   account,
   filters,
@@ -380,9 +382,14 @@ export const VatTaxDeclarationView: React.FC<VatTaxDeclarationViewProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-2 py-4 border-b border-slate-200 text-xs">
           <div>
             <span className="text-slate-500">Tên người nộp thuế:</span>{' '}
-            <strong className="font-semibold text-slate-900 uppercase">
-              {account.taxpayerName && !account.taxpayerName.startsWith('DOANH NGHIỆP NỘP THUẾ') ? account.taxpayerName : 'Chưa cấu hình tên doanh nghiệp'}
-            </strong>
+            {account.taxpayerName?.trim() && !account.taxpayerName.trim().startsWith('DOANH NGHIỆP NỘP THUẾ') ? (
+              <strong className="font-semibold text-slate-900 uppercase">{account.taxpayerName.trim()}</strong>
+            ) : (
+              <button type="button" onClick={onOpenConfig} aria-haspopup="dialog"
+                className="font-semibold text-blue-700 underline underline-offset-2 hover:text-blue-900 print:hidden">
+                Nhập tên doanh nghiệp
+              </button>
+            )}
           </div>
           <div>
             <span className="text-slate-500">Mã số thuế:</span>{' '}

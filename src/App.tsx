@@ -2103,6 +2103,7 @@ export default function App() {
         {/* Nội dung tương ứng theo Tab */}
         {activeReportTab === 'declaration' ? (
           <VatTaxDeclarationView
+            onOpenConfig={() => setIsConfigModalOpen(true)}
             invoices={invoices}
             account={account}
             filters={filters}
