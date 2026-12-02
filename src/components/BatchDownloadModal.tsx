@@ -30,7 +30,7 @@ import { resolveInvoiceProvider } from '../utils/providerRouting';
 import { 
   BatchItemProgress, 
   BatchDownloadOptions, 
-  downloadSingleInvoiceForBatch, 
+  selectedInvoiceFiles,
   createBatchDownloadZip 
 } from '../services/batchDownloadService';
 
@@ -51,9 +51,10 @@ export const BatchDownloadModal: React.FC<BatchDownloadModalProps> = ({
   filters = {} as FilterParams,
   onClose
 }) => {
-  const [includeInvoices, setIncludeInvoices] = useState(true);
-  const [includeBangKe, setIncludeBangKe] = useState(true);
-  const [includeToKhai, setIncludeToKhai] = useState(true);
+  const [includePdf, setIncludePdf] = useState(false);
+  const [includeXml, setIncludeXml] = useState(false);
+  const [includeBangKe, setIncludeBangKe] = useState(false);
+  const [includeToKhai, setIncludeToKhai] = useState(false);
   const [folderStructure, setFolderStructure] = useState<'structured' | 'by_month' | 'by_seller' | 'flat'>('structured');
   const [namingPattern, setNamingPattern] = useState<'standard' | 'readable' | 'date_mst'>('standard');
 
@@ -151,7 +152,7 @@ export const BatchDownloadModal: React.FC<BatchDownloadModalProps> = ({
       toast.warning('Không có hóa đơn nào để tải.', 'Danh Sách Rỗng');
       return;
     }
-    if (!includeInvoices && !includeBangKe && !includeToKhai) {
+    if (!includePdf && !includeXml && !includeBangKe && !includeToKhai) {
       toast.warning('Vui lòng chọn ít nhất một nội dung (Hóa đơn, Bảng kê hoặc Tờ khai) để đóng gói.', 'Chưa Chọn Nội Dung');
       return;
     }
@@ -176,7 +177,7 @@ export const BatchDownloadModal: React.FC<BatchDownloadModalProps> = ({
     }> = [];
 
     // Chạy tuần tự từng hóa đơn để kiểm soát tiến trình và không làm nghẽn mạng
-    for (let i = 0; i < invoices.length; i++) {
+    for (let i = 0; (includePdf || includeXml) && i < invoices.length; i++) {
       if (cancelRequestedRef.current) {
         setStatusMessage('Đã dừng tiến trình theo yêu cầu.');
         setIsProcessing(false);
@@ -202,8 +203,8 @@ export const BatchDownloadModal: React.FC<BatchDownloadModalProps> = ({
       const itemStartTime = Date.now();
 
       try {
-        const result = await downloadSingleInvoiceForBatch(
-          inv,
+        const result = await selectedInvoiceFiles(
+          inv, { includePdf, includeXml },
           (status, text) => {
             setItemsProgress(prev => prev.map((item, idx) => 
               idx === invIndex ? { ...item, status, statusText: text } : item
@@ -277,7 +278,7 @@ export const BatchDownloadModal: React.FC<BatchDownloadModalProps> = ({
 
     try {
       const options: BatchDownloadOptions = {
-        includeInvoices,
+        includePdf, includeXml,
         includeBangKe,
         includeToKhai,
         folderStructure,
@@ -286,7 +287,7 @@ export const BatchDownloadModal: React.FC<BatchDownloadModalProps> = ({
 
       const zipResult = await createBatchDownloadZip(
         processedResults,
-        allInvoices.length > 0 ? allInvoices : invoices,
+        invoices,
         account,
         filters,
         options,
@@ -299,7 +300,7 @@ export const BatchDownloadModal: React.FC<BatchDownloadModalProps> = ({
       setCompletedZipBlob(zipResult.zipBlob);
       setCompletedZipFileName(zipResult.fileName);
       setOverallProgress(100);
-      setStatusMessage(`Đã hoàn tất! Đóng gói ${zipResult.summary.total} HĐ (${zipResult.summary.originalCount} gốc NCC, ${zipResult.summary.gdtCount} chuẩn CQT) kèm Bảng kê & Tờ khai.`);
+      setStatusMessage('Đã đóng gói các tệp đã chọn.');
 
       // Tự động kích hoạt tải xuống trình duyệt
       const url = window.URL.createObjectURL(zipResult.zipBlob);
@@ -371,7 +372,7 @@ export const BatchDownloadModal: React.FC<BatchDownloadModalProps> = ({
                 </span>
               </h3>
               <p className="text-[11px] text-slate-400">
-                Ưu tiên hóa đơn gốc từ nhà cung cấp · Tự động kèm Bảng kê (TT 119) & Tờ khai thuế (TT 80)
+                Ưu tiên hóa đơn gốc từ nhà cung cấp
               </p>
             </div>
           </div>
@@ -426,17 +427,21 @@ export const BatchDownloadModal: React.FC<BatchDownloadModalProps> = ({
                 <Layers className="w-3.5 h-3.5 text-blue-600" />
                 <span>Nội dung đóng gói vào tệp ZIP:</span>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
                 <label className={`flex items-center gap-2 p-2 rounded-lg border cursor-pointer transition-all ${
-                  includeInvoices ? 'bg-blue-50 border-blue-300 text-blue-950 font-semibold' : 'bg-white border-slate-200 text-slate-700'
+                  includePdf ? 'bg-blue-50 border-blue-300 text-blue-950 font-semibold' : 'bg-white border-slate-200 text-slate-700'
                 }`}>
                   <input
                     type="checkbox"
-                    checked={includeInvoices}
-                    onChange={(e) => setIncludeInvoices(e.target.checked)}
+                    checked={includePdf}
+                    onChange={(e) => setIncludePdf(e.target.checked)}
                     className="w-4 h-4 text-blue-600 accent-blue-600 rounded"
                   />
-                  <span>1. Hóa đơn (PDF + XML)</span>
+                  <span>Hóa đơn PDF</span>
+                </label>
+                <label className="flex items-center gap-2 p-2 rounded-lg border cursor-pointer">
+                  <input type="checkbox" checked={includeXml} onChange={e => setIncludeXml(e.target.checked)} className="w-4 h-4" />
+                  <span>Hóa đơn XML</span>
                 </label>
 
                 <label className={`flex items-center gap-2 p-2 rounded-lg border cursor-pointer transition-all ${
@@ -448,7 +453,7 @@ export const BatchDownloadModal: React.FC<BatchDownloadModalProps> = ({
                     onChange={(e) => setIncludeBangKe(e.target.checked)}
                     className="w-4 h-4 text-emerald-600 accent-emerald-600 rounded"
                   />
-                  <span>2. Bảng kê (TT 119)</span>
+                  <span>Bảng kê (TT 119)</span>
                 </label>
 
                 <label className={`flex items-center gap-2 p-2 rounded-lg border cursor-pointer transition-all ${
@@ -460,7 +465,7 @@ export const BatchDownloadModal: React.FC<BatchDownloadModalProps> = ({
                     onChange={(e) => setIncludeToKhai(e.target.checked)}
                     className="w-4 h-4 text-indigo-600 accent-indigo-600 rounded"
                   />
-                  <span>3. Tờ khai thuế (TT 80)</span>
+                  <span>Tờ khai thuế (TT 80)</span>
                 </label>
               </div>
 
