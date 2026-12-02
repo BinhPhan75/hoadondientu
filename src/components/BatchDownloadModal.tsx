@@ -11,7 +11,6 @@ import {
   Sparkles,
   Layers,
   HelpCircle,
-  ShieldCheck,
   Loader2,
   AlertCircle,
   Clock,
@@ -419,17 +418,6 @@ export const BatchDownloadModal: React.FC<BatchDownloadModalProps> = ({
             </div>
           </div>
 
-          {/* Strategy & Compliance Banner */}
-          <div className="p-3 bg-amber-50/70 border border-amber-200 rounded-lg text-amber-950 text-[11px] space-y-1">
-            <div className="font-semibold flex items-center gap-1.5 text-amber-900">
-              <ShieldCheck className="w-4 h-4 text-amber-700 shrink-0" />
-              <span>Chính sách tải bản thể hiện hóa đơn nghiêm ngặt:</span>
-            </div>
-            <p className="text-slate-700 leading-relaxed pl-5">
-              • <strong>Ưu tiên 1:</strong> Hệ thống tự động trích xuất và tải bản thể hiện PDF gốc có con dấu từ máy chủ nhà cung cấp (MISA, VNPT, Viettel, EasyInvoice, M-Invoice, BKAV...).<br/>
-              • <strong>Ưu tiên 2:</strong> Trường hợp cổng NCC yêu cầu CAPTCHA hình ảnh hoặc chưa trả về kịp thời, phần mềm tải <strong>bản thể hiện chuẩn của Tổng cục Thuế</strong> (Nghị định 123/2020/NĐ-CP & Thông tư 78/2021/TT-BTC), <strong>tuyệt đối không sử dụng mẫu giả lập tự sinh</strong>.
-            </p>
-          </div>
 
           {/* Packaging Configuration Options */}
           {!isProcessing && !completedZipBlob && (
