@@ -164,3 +164,33 @@ test('supports 12-digit CCCD as valid MST per Circular 86/2024/TT-BTC (valid fro
   assert.ok(preCodes.includes('PERSONAL_ID_MST_PRE_2025_07'));
   assert.ok(summary.allPartnerTaxCodes.includes('034082005678'));
 });
+
+test('enforces >= 5M mixed-payment proof and avoids false near-20M warning from 01/07/2025 (GTGT 48/2024 & TNDN 67/2025)', () => {
+  const mixed5m = makeInvoice({
+    id: 'mix5m',
+    loaiHdon: 'purchase',
+    tdlap: '2026-03-10T10:00:00',
+    htttoan: 'TM/CK',
+    tgtcthue: 4629630,
+    tgtthue: 370370,
+    tgtttbso: 5000000
+  });
+
+  const cash19_5m = makeInvoice({
+    id: 'cash19_5m',
+    loaiHdon: 'purchase',
+    tdlap: '2026-03-11T10:00:00',
+    htttoan: 'TM',
+    tgtcthue: 19500000,
+    tgtthue: 0,
+    tgtttbso: 19500000
+  });
+
+  const summary = analyzeInvoicesRisk([mixed5m, cash19_5m], [], {}, DEFAULT_RISK_CONFIG);
+  const mixCodes = summary.assessmentsById['mix5m'].flags.map(f => f.code);
+  const cashCodes = summary.assessmentsById['cash19_5m'].flags.map(f => f.code);
+
+  assert.ok(mixCodes.includes('MIXED_PAYMENT_PROOF'));
+  assert.ok(cashCodes.includes('CASH_LIMIT_5M_2025'));
+  assert.ok(!cashCodes.includes('NEAR_THRESHOLD_AMOUNT'));
+});

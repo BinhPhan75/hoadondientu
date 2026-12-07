@@ -671,7 +671,9 @@ export const InvoiceRiskView: React.FC<InvoiceRiskViewProps> = ({
                 }
                 className="rounded border-slate-300 text-blue-600"
               />
-              <span>Kiểm soát TM ≥ 5tr từ 01/07/2025 (Luật 48/2024)</span>
+              <span title="Áp dụng ngưỡng thanh toán không dùng tiền mặt từ 05 triệu đồng (đã gồm GTGT) cho cả khấu trừ GTGT (Luật 48/2024/QH15, NĐ 181/2025, NĐ 144/2026) và chi phí được trừ TNDN (Luật 67/2025/QH15, NĐ 320/2025, TT 20/2026)">
+                Kiểm soát TM ≥ 5tr từ 01/07/2025 (GTGT 48/2024 &amp; TNDN 67/2025)
+              </span>
             </label>
           </div>
 

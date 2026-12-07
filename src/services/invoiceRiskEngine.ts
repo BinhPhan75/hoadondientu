@@ -588,38 +588,46 @@ export function analyzeInvoicesRisk(
       }
     }
 
-    // Rule 4: Giới hạn thanh toán tiền mặt (20 triệu / 5 triệu từ 01/07/2025)
+    // Rule 4: Ngưỡng thanh toán không dùng tiền mặt (>= 5 triệu đã gồm GTGT từ 01/07/2025 theo Luật GTGT 48/2024 & Luật TNDN 67/2025; trước đó >= 20 triệu)
     const payMethod = parseInvoicePaymentMethod(inv.htttoan);
-    const cashLimitApplicable = config.applyVat5mRule2025 && invDate >= '2025-07-01' ? 5_000_000 : 20_000_000;
+    const isPost5mRule = config.applyVat5mRule2025 && invDate >= '2025-07-01';
+    const cashLimitApplicable = isPost5mRule ? 5_000_000 : 20_000_000;
+    const cashLimitLabel = isPost5mRule ? '5 triệu' : '20 triệu';
+    const cashLegalBasis = isPost5mRule
+      ? 'Luật GTGT 48/2024/QH15 (NĐ 181/2025, NĐ 144/2026) & Luật TNDN 67/2025/QH15 (NĐ 320/2025, TT 20/2026)'
+      : 'Khoản 2 Điều 15 TT 219/2013/TT-BTC & Điều 6 TT 78/2014/TT-BTC';
+
     if (Number(inv.tthdon) !== 4 && totalPay >= cashLimitApplicable) {
       if (payMethod.isPureCash) {
         cashViolationCount += 1;
-        const isPostJuly2025 = config.applyVat5mRule2025 && invDate >= '2025-07-01';
+        const isPurchase = inv.loaiHdon === 'purchase';
         flags.push({
-          code: isPostJuly2025 ? 'CASH_LIMIT_5M_2025' : 'CASH_LIMIT_20M',
-          title: `Thanh toán Tiền mặt (TM) từ ${isPostJuly2025 ? '5 triệu' : '20 triệu'} đồng`,
-          detail: `Hóa đơn ghi hình thức "${payMethod.label}" với tổng tiền ${formatMoneyVnd(totalPay)}. Không đủ điều kiện thanh toán không dùng tiền mặt để khấu trừ thuế GTGT & tính chi phí được trừ.`,
-          severity: 'high',
+          code: isPost5mRule ? 'CASH_LIMIT_5M_2025' : 'CASH_LIMIT_20M',
+          title: isPurchase
+            ? `Thanh toán Tiền mặt (TM) từ ${cashLimitLabel} đồng`
+            : `HĐ bán ra ghi Tiền mặt (TM) từ ${cashLimitLabel} đồng`,
+          detail: isPurchase
+            ? `Hóa đơn mua vào ghi hình thức "${payMethod.label}" với tổng tiền (đã gồm GTGT) = ${formatMoneyVnd(totalPay)}. Từ ${cashLimitLabel} đ trở lên phải có chứng từ thanh toán không dùng tiền mặt mới được khấu trừ thuế GTGT và tính vào chi phí được trừ TNDN.`
+            : `Hóa đơn bán ra ghi hình thức "${payMethod.label}" với tổng thanh toán = ${formatMoneyVnd(totalPay)}. Lưu ý bên mua sẽ không được khấu trừ GTGT và tính chi phí được trừ TNDN nếu không thanh toán không dùng tiền mặt.`,
+          severity: isPurchase ? 'high' : 'medium',
           category: 'cash_limit',
-          legalBasis: isPostJuly2025
-            ? 'Luật Thuế GTGT 48/2024/QH15 (hiệu lực từ 01/07/2025)'
-            : 'Khoản 2 Điều 15 Thông tư 219/2013/TT-BTC',
-          weight: 35
+          legalBasis: cashLegalBasis,
+          weight: isPurchase ? 35 : 20
         });
-      } else if (payMethod.isMixed && totalPay >= 20_000_000) {
+      } else if (payMethod.isMixed) {
         flags.push({
           code: 'MIXED_PAYMENT_PROOF',
-          title: 'HĐ >= 20 triệu ghi TM/CK — Cần lưu chứng từ ngân hàng',
-          detail: `Hình thức thanh toán ghi "${payMethod.label}" (${formatMoneyVnd(totalPay)}). Cần đối chiếu ủy nhiệm chi/sao kê chuyển khoản khớp đủ giá trị hóa đơn.`,
+          title: `HĐ ≥ ${cashLimitLabel} đ ghi ${payMethod.label} — Cần lưu chứng từ không dùng tiền mặt`,
+          detail: `Tổng thanh toán đã gồm GTGT = ${formatMoneyVnd(totalPay)}. Bắt buộc lưu ủy nhiệm chi / sao kê thanh toán không dùng tiền mặt khớp đủ giá trị để đủ điều kiện khấu trừ GTGT & tính chi phí được trừ TNDN.`,
           severity: 'info',
           category: 'cash_limit',
-          legalBasis: 'Điều 15 Thông tư 219/2013/TT-BTC',
+          legalBasis: cashLegalBasis,
           weight: 8
         });
       }
     }
 
-    // Rule 5: Phát hiện xé lẻ hóa đơn trong ngày hoặc cận ngưỡng
+    // Rule 5: Phát hiện xé lẻ hóa đơn cùng ngày (>= ngưỡng 5 triệu / 20 triệu) hoặc giá trị sát ngưỡng
     if (Number(inv.tthdon) !== 4 && partnerRoot && invDate) {
       const dailyGroup = dailyPartnerGroups.get(`${inv.loaiHdon}|${partnerRoot}|${invDate}`);
       if (
@@ -632,23 +640,23 @@ export function analyzeInvoicesRisk(
         flags.push({
           code: 'DAILY_SPLITTING',
           title: `Nghi vấn xé lẻ ${dailyGroup.count} HĐ trong cùng ngày ${invDate}`,
-          detail: `Cùng đối tác MST ${partnerMst} lập ${dailyGroup.count} hóa đơn trong ngày ${invDate}; mỗi HĐ < ${formatMoneyVnd(cashLimitApplicable)} nhưng tổng cộng = ${formatMoneyVnd(dailyGroup.totalPayment)}. Bắt buộc thanh toán không dùng tiền mặt.`,
+          detail: `Cùng đối tác MST ${partnerMst} lập ${dailyGroup.count} hóa đơn trong ngày ${invDate}; mỗi HĐ < ${formatMoneyVnd(cashLimitApplicable)} nhưng tổng cộng = ${formatMoneyVnd(dailyGroup.totalPayment)} (≥ ${cashLimitLabel} đ). Bắt buộc thanh toán không dùng tiền mặt để khấu trừ GTGT & tính chi phí TNDN.`,
           severity: 'medium',
           category: 'splitting',
-          legalBasis: 'Điểm c Khoản 2 Điều 15 TT 219/2013/TT-BTC & Luật 48/2024/QH15',
+          legalBasis: cashLegalBasis,
           weight: 28
         });
       } else if (
-        (totalPay >= 19_000_000 && totalPay < 20_000_000) ||
-        (config.applyVat5mRule2025 && invDate >= '2025-07-01' && totalPay >= 4_500_000 && totalPay < 5_000_000)
+        (isPost5mRule && totalPay >= 4_500_000 && totalPay < 5_000_000) ||
+        (!isPost5mRule && totalPay >= 19_000_000 && totalPay < 20_000_000)
       ) {
-        const nearLimitLabel = invDate >= '2025-07-01' && totalPay < 5_000_000 ? '5 triệu' : '20 triệu';
         flags.push({
           code: 'NEAR_THRESHOLD_AMOUNT',
-          title: `Giá trị hóa đơn sát ngưỡng ${nearLimitLabel} đ`,
-          detail: `Tổng thanh toán ${formatMoneyVnd(totalPay)} nằm ngay dưới ngưỡng thanh toán qua ngân hàng (${nearLimitLabel}). Cần rà soát tính hợp lý của giao dịch.`,
+          title: `Giá trị hóa đơn sát ngưỡng ${cashLimitLabel} đ`,
+          detail: `Tổng thanh toán (đã gồm GTGT) = ${formatMoneyVnd(totalPay)}, nằm ngay dưới ngưỡng bắt buộc thanh toán không dùng tiền mặt (${cashLimitLabel} đ). Cần rà soát tính hợp lý của giao dịch.`,
           severity: payMethod.isPureCash ? 'medium' : 'info',
           category: 'splitting',
+          legalBasis: cashLegalBasis,
           weight: payMethod.isPureCash ? 18 : 10
         });
       }
@@ -833,7 +841,7 @@ export function exportRiskReportToExcel(
     [],
     ['CHỈ TIÊU PHÂN TÍCH', 'GIÁ TRỊ', 'GHI CHÚ / NGƯỠNG CẢNH BÁO'],
     ['Tổng số hóa đơn đã quét', summary.totalScanned, 'Bao gồm hóa đơn mua vào & bán ra'],
-    ['Hóa đơn Rủi ro cao', summary.highRiskCount, 'Trùng DN rủi ro, MST ngừng HĐ, TM >= 5tr/20tr, thiếu mã CQT'],
+    ['Hóa đơn Rủi ro cao', summary.highRiskCount, 'Trùng DN rủi ro, MST ngừng HĐ, mua vào TM ≥ 5tr (GTGT 48/2024 & TNDN 67/2025), thiếu mã CQT'],
     ['Hóa đơn Cảnh báo trung bình', summary.mediumRiskCount, 'Hệ số K vượt ngưỡng, xé lẻ HĐ, lệch số học/ngày ký'],
     ['Hóa đơn Lưu ý kiểm tra', summary.infoCount, 'TM/CK cần chứng từ, ngoài giờ, hủy/điều chỉnh'],
     ['Hóa đơn An toàn', summary.safeCount, 'Chưa phát hiện dấu hiệu bất thường'],
