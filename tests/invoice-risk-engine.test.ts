@@ -126,3 +126,41 @@ test('flags watchlist partner, post-2025-07-01 cash >= 5M, daily splitting, and 
   const s1Flags = summary.assessmentsById['s1'].flags.map(f => f.code);
   assert.ok(s1Flags.includes('K_EXCEEDS_THRESHOLD'));
 });
+
+test('supports 12-digit CCCD as valid MST per Circular 86/2024/TT-BTC (valid from 01/07/2025)', () => {
+  const cccdList = parseWatchlistImportText('034082001234,Hộ KD Nguyễn Văn A,Cảnh báo');
+  assert.equal(cccdList.length, 1);
+  assert.equal(cccdList[0].taxCode, '034082001234');
+
+  const postJuly = makeInvoice({
+    id: 'hkd_post',
+    loaiHdon: 'purchase',
+    nbmst: '034082005678',
+    tdlap: '2025-07-02T10:00:00',
+    htttoan: 'CK',
+    tgtcthue: 2000000,
+    tgtthue: 0,
+    tgtttbso: 2000000
+  });
+
+  const preJuly = makeInvoice({
+    id: 'hkd_pre',
+    loaiHdon: 'purchase',
+    nbmst: '034082005678',
+    tdlap: '2025-06-20T10:00:00',
+    htttoan: 'CK',
+    tgtcthue: 2000000,
+    tgtthue: 0,
+    tgtttbso: 2000000
+  });
+
+  const summary = analyzeInvoicesRisk([postJuly, preJuly], [], {}, DEFAULT_RISK_CONFIG);
+  const postCodes = summary.assessmentsById['hkd_post'].flags.map(f => f.code);
+  const preCodes = summary.assessmentsById['hkd_pre'].flags.map(f => f.code);
+
+  assert.ok(!postCodes.includes('INVALID_SELLER_MST'));
+  assert.ok(!postCodes.includes('PERSONAL_ID_MST_PRE_2025_07'));
+  assert.ok(!preCodes.includes('INVALID_SELLER_MST'));
+  assert.ok(preCodes.includes('PERSONAL_ID_MST_PRE_2025_07'));
+  assert.ok(summary.allPartnerTaxCodes.includes('034082005678'));
+});

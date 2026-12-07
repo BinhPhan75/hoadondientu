@@ -17,7 +17,7 @@ import {
   AlertTriangle
 } from 'lucide-react';
 import { GDTInvoice } from '../types';
-import { InvoiceRiskAssessment } from '../services/invoiceRiskEngine';
+import { InvoiceRiskAssessment, isPersonalIdTaxCode } from '../services/invoiceRiskEngine';
 import { buildDirectLookupUrl, openVnptDirectPortal } from '../templates/templateUtils';
 import { getInvoiceProviderBadge } from '../utils/providerMapping';
 
@@ -346,6 +346,14 @@ export const InvoiceTable: React.FC<InvoiceTableProps> = ({
                         return (
                           <div className="flex items-center gap-1 text-[11px] text-gray-500 font-mono mt-0.5">
                             <span>MST: <strong className="text-gray-700">{targetMst || '---'}</strong></span>
+                            {isPersonalIdTaxCode(targetMst) && (
+                              <span
+                                className="font-sans px-1 py-0.2 rounded text-[9.5px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200"
+                                title="Số định danh cá nhân (CCCD 12 số) dùng làm MST hộ/cá nhân kinh doanh từ 01/07/2025 theo TT 86/2024/TT-BTC"
+                              >
+                                CCCD · TT 86
+                              </span>
+                            )}
                             {targetMst && (
                               <button
                                 onClick={(e) => handleCopyMst(targetMst, e)}

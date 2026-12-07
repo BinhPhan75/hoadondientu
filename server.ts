@@ -2329,7 +2329,7 @@ app.post('/api/visnam/captcha', async (_req, res) => {
 app.post('/api/visnam/auto-lookup', async (req, res) => {
   const { maSoBiMat, identity } = req.body || {};
   if (typeof maSoBiMat !== 'string' || !/^[A-Za-z0-9_/-]{4,64}$/.test(maSoBiMat.trim()) ||
-      !identity || !/^\d{10}(?:-\d{3})?$/.test(String(identity.sellerTaxCode || '')) ||
+      !identity || !/^(?:\d{12}|\d{10}(?:-\d{3})?)$/.test(String(identity.sellerTaxCode || '')) ||
       !/^[0-9A-Za-z]{2,20}$/.test(String(identity.invoiceSeries || '')) ||
       !/^\d{1,10}$/.test(String(identity.invoiceNo || ''))) {
     return res.status(400).json({ success: false, error: 'Thiếu thông tin tra cứu hoặc hóa đơn không hợp lệ.' });
@@ -2439,7 +2439,7 @@ app.post('/api/visnam/lookup', async (req, res) => {
   if (typeof key !== 'string' || !/^[0-9a-f-]{36}$/i.test(key) ||
       typeof captcha !== 'string' || !/^[A-Za-z0-9]{3,8}$/.test(captcha.trim()) ||
       typeof maSoBiMat !== 'string' || !/^[A-Za-z0-9_/-]{4,64}$/.test(maSoBiMat.trim()) ||
-      !identity || !/^\d{10}(?:-\d{3})?$/.test(String(identity.sellerTaxCode || '')) ||
+      !identity || !/^(?:\d{12}|\d{10}(?:-\d{3})?)$/.test(String(identity.sellerTaxCode || '')) ||
       !/^[0-9A-Za-z]{2,20}$/.test(String(identity.invoiceSeries || '')) ||
       !/^\d{1,10}$/.test(String(identity.invoiceNo || ''))) {
     return res.status(400).json({ success: false, error: 'Thiếu thông tin tra cứu hoặc hóa đơn không hợp lệ.' });
@@ -3557,7 +3557,8 @@ app.all('/api/thaison/download-xml', async (req, res) => {
 });
 
 // Risk Check: Tra cứu tình trạng hoạt động thực tế của MST đối tác qua CSDL doanh nghiệp công khai
-const MST_STRICT_REGEX = /^\d{10}(?:-\d{3})?$/;
+// Hỗ trợ MST 10 số, chi nhánh 10-3 số, và Số định danh cá nhân (CCCD 12 số) cho hộ/cá nhân kinh doanh theo TT 86/2024/TT-BTC
+const MST_STRICT_REGEX = /^(?:\d{12}|\d{10}(?:-\d{3})?)$/;
 
 function classifyTaxpayerStatus(statusText: string): 'active' | 'risky' | 'not_found' | 'unknown' {
   const norm = String(statusText || '').toLowerCase().trim();
@@ -3605,11 +3606,15 @@ app.post('/api/risk/check-taxpayer', async (req, res) => {
   }
 
   if (normalizedCodes.length === 0) {
-    return res.status(400).json({ success: false, message: 'Không có Mã số thuế hợp lệ (10 hoặc 13 chữ số).' });
+    return res.status(400).json({
+      success: false,
+      message: 'Không có Mã số thuế hợp lệ (10 số, 10-3 số hoặc CCCD 12 số theo TT 86/2024/TT-BTC).'
+    });
   }
 
   const lookupOne = async (taxCode: string) => {
     const checkedAt = new Date().toISOString();
+    const isPersonalId = /^\d{12}$/.test(taxCode);
     try {
       const targetUrl = `https://api.vietqr.io/v2/business/${encodeURIComponent(taxCode)}`;
       const upstream = await fetch(targetUrl, {
@@ -3626,8 +3631,10 @@ app.post('/api/risk/check-taxpayer', async (req, res) => {
           taxCode,
           name: '',
           address: '',
-          statusText: 'Không tìm thấy MST trên CSDL công khai',
-          category: 'not_found' as const,
+          statusText: isPersonalId
+            ? 'MST cá nhân / HKD (CCCD 12 số - TT 86/2024/TT-BTC); CSDL doanh nghiệp chưa đồng bộ dữ liệu HKD'
+            : 'Không tìm thấy MST trên CSDL công khai',
+          category: (isPersonalId ? 'unknown' : 'not_found') as 'unknown' | 'not_found',
           checkedAt
         };
       }
@@ -3660,8 +3667,10 @@ app.post('/api/risk/check-taxpayer', async (req, res) => {
         taxCode,
         name: '',
         address: '',
-        statusText: String(payload?.desc || 'Không tìm thấy thông tin MST').slice(0, 200),
-        category: 'not_found' as const,
+        statusText: isPersonalId
+          ? 'MST cá nhân / HKD (CCCD 12 số - TT 86/2024/TT-BTC); kiểm tra trực tiếp trên tracuunnt.gdt.gov.vn'
+          : String(payload?.desc || 'Không tìm thấy thông tin MST').slice(0, 200),
+        category: (isPersonalId ? 'unknown' : 'not_found') as 'unknown' | 'not_found',
         checkedAt
       };
     } catch (err: any) {

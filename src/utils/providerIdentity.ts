@@ -68,7 +68,7 @@ export function isTrustedThaiSonPortalUrl(value: string): boolean {
 
 export function rememberThaiSonPortalForSeller(taxCode: string | undefined, url: string): boolean {
   const seller = String(taxCode || '').trim();
-  if (!/^\d{10}(?:-\d{3})?$/.test(seller) || !isTrustedThaiSonPortalUrl(url)) return false;
+  if (!/^(?:\d{12}|\d{10}(?:-\d{3})?)$/.test(seller) || !isTrustedThaiSonPortalUrl(url)) return false;
   const parsedUrl = new URL(url);
   // A common lookup page is not a seller-specific issuer portal.
   if (parsedUrl.hostname === 'einvoice.vn' || parsedUrl.hostname === 'www.einvoice.vn') return false;
@@ -115,7 +115,7 @@ export function easyInvoiceLookupPortals(sellerMst?: string, explicitUrl?: strin
 } {
   const common = 'https://tracuu.easyinvoice.vn/Search/Index';
   const cleanMst = String(sellerMst || '').trim();
-  const seller = /^\d{10}(?:-?\d{3})?$/.test(cleanMst)
+  const seller = /^(?:\d{12}|\d{10}(?:-?\d{3})?)$/.test(cleanMst)
     ? `https://${cleanMst.replace(/\D/g, '')}hd.easyinvoice.com.vn/Search/Index`
     : undefined;
 

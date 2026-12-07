@@ -121,7 +121,7 @@ export class MinvoiceDriver extends BaseInvoiceProviderDriver {
     const taxCode = (options?.customInfo?.sellerTaxCode || info.sellerTaxCode || '').trim();
     const lookupCode = (options?.customInfo?.lookupCode || info.lookupCode || '').trim();
 
-    if (!/^\d{10}(?:-\d{3})?$/.test(taxCode) ||
+    if (!/^(?:\d{12}|\d{10}(?:-\d{3})?)$/.test(taxCode) ||
         !/^[A-Za-z0-9_-]{6,128}$/.test(lookupCode) ||
         lookupCode === info.cqtCode) {
       throw new OriginalInvoiceError(

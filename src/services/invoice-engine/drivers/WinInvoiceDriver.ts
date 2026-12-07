@@ -182,7 +182,7 @@ export class WinInvoiceDriver extends BaseInvoiceProviderDriver {
     }
     const {lookupCode, companyCode} = winInvoiceFields(info.rawXml || '');
     if (!/^[A-Za-z0-9_-]{6,64}$/.test(lookupCode) ||
-        !/^\d{10}(?:-\d{3})?$/.test(companyCode)) {
+        !/^(?:\d{12}|\d{10}(?:-\d{3})?)$/.test(companyCode)) {
       return fail('Thiếu privateCode hoặc cmpnKey hợp lệ.', 'WININVOICE_MISSING_CODES');
     }
     const timeout = Math.min(options?.timeoutMs || 25000, 45000);

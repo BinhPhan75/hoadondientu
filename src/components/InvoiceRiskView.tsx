@@ -23,6 +23,7 @@ import {
   WatchlistEnterprise,
   exportRiskReportToExcel,
   getRootTaxCode,
+  isPersonalIdTaxCode,
   isValidMstFormat,
   normalizeTaxCode,
   parseWatchlistExcelBuffer,
@@ -222,7 +223,10 @@ export const InvoiceRiskView: React.FC<InvoiceRiskViewProps> = ({
     e.preventDefault();
     const clean = normalizeTaxCode(newMst);
     if (!isValidMstFormat(clean)) {
-      toast.warning('Vui lòng nhập MST đúng định dạng 10 chữ số hoặc 10-3 chữ số.', 'MST không hợp lệ');
+      toast.warning(
+        'Vui lòng nhập MST đúng định dạng 10 số, 10-3 số hoặc CCCD 12 số (theo TT 86/2024/TT-BTC).',
+        'MST không hợp lệ'
+      );
       return;
     }
     const filtered = watchlist.filter(w => normalizeTaxCode(w.taxCode) !== clean);
@@ -246,7 +250,10 @@ export const InvoiceRiskView: React.FC<InvoiceRiskViewProps> = ({
   const handleBulkPasteImport = () => {
     const parsed = parseWatchlistImportText(bulkText, 'Dán từ bảng kê / Công văn CQT');
     if (parsed.length === 0) {
-      toast.warning('Không tìm thấy MST hợp lệ (10 hoặc 13 chữ số) trong nội dung vừa dán.', 'Không có MST');
+      toast.warning(
+        'Không tìm thấy MST hợp lệ (10 số, 10-3 số hoặc CCCD 12 số) trong nội dung vừa dán.',
+        'Không có MST'
+      );
       return;
     }
     const existingMap = new Map(watchlist.map(w => [normalizeTaxCode(w.taxCode), w]));
@@ -472,7 +479,7 @@ export const InvoiceRiskView: React.FC<InvoiceRiskViewProps> = ({
                     type="text"
                     value={newMst}
                     onChange={e => setNewMst(e.target.value)}
-                    placeholder="MST (VD: 0101234567)"
+                    placeholder="MST (10/13 số hoặc CCCD 12 số)"
                     className="px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-200 rounded focus:outline-hidden focus:border-blue-500"
                   />
                   <input
@@ -909,6 +916,14 @@ export const InvoiceRiskView: React.FC<InvoiceRiskViewProps> = ({
                         </div>
                         <div className="flex items-center gap-1.5 mt-0.5 text-[11px] font-mono text-slate-600 flex-wrap">
                           <span>MST: {partnerMst || '---'}</span>
+                          {isPersonalIdTaxCode(partnerMst) && (
+                            <span
+                              className="font-sans text-[10px] px-1.5 py-0.2 rounded font-medium bg-indigo-50 text-indigo-700"
+                              title="Số định danh cá nhân (CCCD 12 số) dùng làm MST hộ/cá nhân kinh doanh theo Thông tư 86/2024/TT-BTC"
+                            >
+                              CCCD · TT 86/2024
+                            </span>
+                          )}
                           {mstStatus && (
                             <span
                               className={`font-sans text-[10px] px-1.5 py-0.2 rounded font-medium ${
@@ -924,7 +939,9 @@ export const InvoiceRiskView: React.FC<InvoiceRiskViewProps> = ({
                                 ? 'Đang hoạt động'
                                 : mstStatus.category === 'risky'
                                   ? mstStatus.statusText
-                                  : 'Chưa xác thực'}
+                                  : mstStatus.category === 'unknown' && isPersonalIdTaxCode(partnerMst)
+                                    ? 'HKD / Cá nhân KD'
+                                    : 'Chưa xác thực'}
                             </span>
                           )}
                         </div>

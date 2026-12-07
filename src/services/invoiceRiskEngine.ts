@@ -107,15 +107,22 @@ export function normalizeTaxCode(mst?: string): string {
     .toUpperCase();
 }
 
+export function isPersonalIdTaxCode(mst?: string): boolean {
+  const clean = normalizeTaxCode(mst);
+  return /^\d{12}$/.test(clean);
+}
+
 export function getRootTaxCode(mst?: string): string {
   const clean = normalizeTaxCode(mst);
+  if (/^\d{12}$/.test(clean)) return clean;
   const match = clean.match(/^(\d{10})/);
   return match ? match[1] : clean;
 }
 
 export function isValidMstFormat(mst?: string): boolean {
   const clean = normalizeTaxCode(mst);
-  return /^\d{10}(?:-\d{3})?$/.test(clean);
+  // 10 chữ số (DN), 10-3 chữ số (chi nhánh), hoặc 12 chữ số (CCCD/ĐDCN theo TT 86/2024/TT-BTC)
+  return /^(?:\d{12}|\d{10}(?:-\d{3})?)$/.test(clean);
 }
 
 export function loadWatchlist(): WatchlistEnterprise[] {
@@ -204,7 +211,7 @@ export function parseWatchlistImportText(text: string, defaultSource = 'Nhập t
     const extraCols: string[] = [];
 
     for (const part of parts) {
-      const m = part.match(/\b(\d{10}(?:-\d{3})?)\b/);
+      const m = part.match(/\b(\d{12}|\d{10}(?:-\d{3})?)\b/);
       if (!foundMst && m) {
         foundMst = normalizeTaxCode(m[1]);
         const remainder = part.replace(m[0], '').replace(/^[\s\-:]+/, '').trim();
@@ -215,7 +222,7 @@ export function parseWatchlistImportText(text: string, defaultSource = 'Nhập t
     }
 
     if (!foundMst) {
-      const directMatch = line.match(/\b(\d{10}(?:-\d{3})?)\b/);
+      const directMatch = line.match(/\b(\d{12}|\d{10}(?:-\d{3})?)\b/);
       if (directMatch) {
         foundMst = normalizeTaxCode(directMatch[1]);
       }
@@ -262,7 +269,7 @@ export function parseWatchlistExcelBuffer(buffer: ArrayBuffer, defaultSource = '
           textCols.length = 0;
           break;
         }
-        const m = val.match(/^\s*(\d{10}(?:-\d{3})?)\s*$/);
+        const m = val.match(/^\s*(\d{12}|\d{10}(?:-\d{3})?)\s*$/);
         if (!foundMst && m) {
           foundMst = normalizeTaxCode(m[1]);
         } else if (!/^\d{1,6}$/.test(val)) {
@@ -677,16 +684,32 @@ export function analyzeInvoicesRisk(
       }
     }
 
-    // Rule 8: Hóa đơn mua vào thiếu hoặc sai định dạng MST người bán
+    // Rule 8: Hóa đơn mua vào thiếu hoặc sai định dạng MST người bán (hỗ trợ cả CCCD 12 số theo TT 86/2024/TT-BTC)
     if (inv.loaiHdon === 'purchase' && !isValidMstFormat(inv.nbmst)) {
       flags.push({
         code: 'INVALID_SELLER_MST',
         title: 'MST người bán trên hóa đơn mua vào không hợp lệ',
-        detail: `MST người bán ghi nhận "${inv.nbmst || '(Trống)'}" không đúng chuẩn 10 hoặc 13 chữ số.`,
+        detail: `MST người bán ghi nhận "${inv.nbmst || '(Trống)'}" không đúng chuẩn 10 chữ số, 10-3 chữ số hoặc 12 chữ số định danh cá nhân (CCCD theo TT 86/2024/TT-BTC).`,
         severity: 'high',
         category: 'compliance',
-        legalBasis: 'Điều 10 Nghị định 123/2020/NĐ-CP',
+        legalBasis: 'Điều 10 NĐ 123/2020/NĐ-CP & Thông tư 86/2024/TT-BTC',
         weight: 35
+      });
+    } else if (
+      Number(inv.tthdon) !== 4 &&
+      invDate &&
+      invDate < '2025-07-01' &&
+      (isPersonalIdTaxCode(inv.nbmst) || isPersonalIdTaxCode(inv.nmmst))
+    ) {
+      const personalCode = isPersonalIdTaxCode(inv.nbmst) ? normalizeTaxCode(inv.nbmst) : normalizeTaxCode(inv.nmmst);
+      flags.push({
+        code: 'PERSONAL_ID_MST_PRE_2025_07',
+        title: 'HĐ trước 01/07/2025 sử dụng Số ĐDCN (CCCD 12 số) làm MST',
+        detail: `Mã ${personalCode} có định dạng 12 chữ số định danh cá nhân. Theo Thông tư 86/2024/TT-BTC, việc sử dụng số định danh cá nhân thay MST hộ/cá nhân kinh doanh áp dụng chính thức từ 01/07/2025.`,
+        severity: 'info',
+        category: 'compliance',
+        legalBasis: 'Thông tư 86/2024/TT-BTC (hiệu lực từ 01/07/2025)',
+        weight: 6
       });
     }
 

@@ -1143,7 +1143,7 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
     const code = extractLookupDetails(xml).lookupCode;
     const companyBlock = xml.match(/<TTin\b[^>]*\bId=["']cmpnKey["'][^>]*>([\s\S]*?)<\/TTin>/i);
     const company = companyBlock ? extractTagValue(companyBlock[1], 'DLieu').trim() : '';
-    if (!code || !/^\d{10}(?:-\d{3})?$/.test(company)) {
+    if (!code || !/^(?:\d{12}|\d{10}(?:-\d{3})?)$/.test(company)) {
       await showAlert({
         title: 'Thiếu thông tin WINinvoice',
         message: 'Không tìm thấy privateCode hoặc cmpnKey hợp lệ trong XML hóa đơn.',
