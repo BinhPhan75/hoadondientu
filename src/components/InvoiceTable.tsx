@@ -12,9 +12,12 @@ import {
   FolderArchive,
   ExternalLink,
   Search,
-  Download
+  Download,
+  ShieldAlert,
+  AlertTriangle
 } from 'lucide-react';
 import { GDTInvoice } from '../types';
+import { InvoiceRiskAssessment } from '../services/invoiceRiskEngine';
 import { buildDirectLookupUrl, openVnptDirectPortal } from '../templates/templateUtils';
 import { getInvoiceProviderBadge } from '../utils/providerMapping';
 
@@ -34,6 +37,7 @@ interface InvoiceTableProps {
   currentMst?: string;
   hasSearched?: boolean;
   invoiceType?: 'purchase' | 'sold' | 'both';
+  riskAssessments?: Record<string, InvoiceRiskAssessment>;
 }
 
 export const InvoiceTable: React.FC<InvoiceTableProps> = ({
@@ -51,7 +55,8 @@ export const InvoiceTable: React.FC<InvoiceTableProps> = ({
   onQuickResetPeriod,
   currentDateRange,
   currentMst,
-  hasSearched = false
+  hasSearched = false,
+  riskAssessments
 }) => {
   const [copiedMst, setCopiedMst] = useState<string | null>(null);
 
@@ -310,6 +315,28 @@ export const InvoiceTable: React.FC<InvoiceTableProps> = ({
                               title="Sử dụng mẫu mặc định chuẩn Nghị định 123"
                             >
                               Mặc định
+                            </span>
+                          );
+                        })()}
+                        {(() => {
+                          const risk = riskAssessments?.[inv.id];
+                          if (!risk || (risk.level !== 'high' && risk.level !== 'medium')) return null;
+                          const tip = risk.flags.map(f => `• ${f.title}`).join('\n');
+                          return risk.level === 'high' ? (
+                            <span
+                              className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[9.5px] font-bold shrink-0 bg-rose-100 text-rose-800 border border-rose-300"
+                              title={tip}
+                            >
+                              <ShieldAlert className="w-2.5 h-2.5 shrink-0" />
+                              <span>Rủi ro cao ({risk.flags.length})</span>
+                            </span>
+                          ) : (
+                            <span
+                              className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[9.5px] font-bold shrink-0 bg-amber-100 text-amber-800 border border-amber-300"
+                              title={tip}
+                            >
+                              <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
+                              <span>Cảnh báo ({risk.flags.length})</span>
                             </span>
                           );
                         })()}

@@ -1029,7 +1029,7 @@ app.post('/api/gdt/query-invoices', async (req, res) => {
                 : '',
               ...((sanitizedCookie || queryCaptcha?.cookie) ? { 'Cookie': mergeCookieHeaders(sanitizedCookie, queryCaptcha?.cookie) } : {})
             }
-          }, 1, 15000, vietnamProxy);
+          }, 1, 25000, vietnamProxy);
 
           if (resp.status === 401) {
             console.warn(`[GDT Query ${source}/${type} 401 Unauthorized]: Token rejected by GDT.`);
@@ -1086,11 +1086,13 @@ app.post('/api/gdt/query-invoices', async (req, res) => {
             break;
           }
         } catch (err: any) {
-          console.warn(`[GDT Query ${source}/${type} Exception ${chunkFrom}..${chunkTo} (attempt ${attempt + 1})]:`, err.message);
+          const isAbort = err?.name === 'AbortError' || /aborted/i.test(String(err?.message || ''));
           if (attempt < maxRetries) {
-            await sleep(1000);
+            console.info(`[GDT Query ${source}/${type} Retry ${chunkFrom}..${chunkTo} (attempt ${attempt + 1})]:`, isAbort ? 'Timeout 25s, retrying...' : err?.message);
+            await sleep((attempt + 1) * 900);
             continue;
           }
+          console.warn(`[GDT Query ${source}/${type} Exception ${chunkFrom}..${chunkTo} (attempt ${attempt + 1})]:`, isAbort ? 'Request timed out after 25s' : err?.message);
           break;
         }
       }
@@ -1209,8 +1211,26 @@ app.post('/api/gdt/query-invoices', async (req, res) => {
     return accumulated;
   };
 
-  const fetchAllChunksForType = async (type: 'purchase' | 'sold', source: 'query' | 'sco-query' = 'query', chunks = source === 'sco-query' ? posDateChunks : dateChunks) => {
+  const getChunkSpanDays = (fromStr: string, toStr: string): number => {
+    const startMs = Date.parse(`${fromStr}T00:00:00Z`);
+    const endMs = Date.parse(`${toStr}T00:00:00Z`);
+    if (isNaN(startMs) || isNaN(endMs)) return 1;
+    return Math.max(1, Math.round((endMs - startMs) / 86400000) + 1);
+  };
+
+  const fetchAllChunksForType = async (type: 'purchase' | 'sold', source: 'query' | 'sco-query' = 'query', chunks = source === 'sco-query' ? posDateChunks : dateChunks): Promise<any[] | { error: string }> => {
     let allInvoices: any[] = [];
+    const seenOverall = new Set<string>();
+    const appendDedup = (items: any[]) => {
+      for (const inv of items) {
+        const key = `${inv.khhdon}_${inv.shdon}_${inv.nbmst}_${inv.isPos ? 'pos' : 'std'}`;
+        if (!seenOverall.has(key)) {
+          seenOverall.add(key);
+          allInvoices.push(inv);
+        }
+      }
+    };
+
     for (let i = 0; i < chunks.length; i++) {
       const chunk = chunks[i];
       if (i > 0) {
@@ -1251,10 +1271,24 @@ app.post('/api/gdt/query-invoices', async (req, res) => {
         return { error: 'WAF_BLOCKED' };
       }
       if (source === 'query' && (chunkResult as any)?.error) {
+        const spanDays = getChunkSpanDays(chunk.from, chunk.to);
+        if (spanDays > 10) {
+          const splitDays = spanDays > 16 ? 15 : 7;
+          const subChunks = splitDateRangeIntoFixedChunks(chunk.from, chunk.to, splitDays);
+          console.info(`[GDT Query ${source}/${type}] Chunk ${chunk.from}..${chunk.to} failed (${(chunkResult as any).error}); splitting into ${subChunks.length} smaller ranges (${splitDays}d)...`);
+          const subResult = await fetchAllChunksForType(type, source, subChunks);
+          if ((subResult as any)?.error) {
+            return subResult;
+          }
+          if (Array.isArray(subResult)) {
+            appendDedup(subResult);
+            continue;
+          }
+        }
         return chunkResult;
       }
       if (Array.isArray(chunkResult)) {
-        allInvoices = allInvoices.concat(chunkResult);
+        appendDedup(chunkResult);
       }
     }
     return allInvoices;
@@ -3520,6 +3554,137 @@ app.all('/api/thaison/download-xml', async (req, res) => {
     console.error('[Thái Sơn] Lỗi tải XML gốc:', error.message);
     res.status(500).json({ success: false, error: error.message });
   }
+});
+
+// Risk Check: Tra cứu tình trạng hoạt động thực tế của MST đối tác qua CSDL doanh nghiệp công khai
+const MST_STRICT_REGEX = /^\d{10}(?:-\d{3})?$/;
+
+function classifyTaxpayerStatus(statusText: string): 'active' | 'risky' | 'not_found' | 'unknown' {
+  const norm = String(statusText || '').toLowerCase().trim();
+  if (!norm) return 'unknown';
+  const riskyKeywords = [
+    'ngừng hoạt động',
+    'tạm ngừng',
+    'đóng mã',
+    'đã đóng',
+    'giải thể',
+    'bỏ trốn',
+    'không hoạt động tại địa chỉ',
+    'cưỡng chế',
+    'chờ đóng',
+    'chờ làm thủ tục',
+    'chấm dứt',
+    'phá sản',
+    'thu hồi'
+  ];
+  if (riskyKeywords.some(k => norm.includes(k))) {
+    return 'risky';
+  }
+  if (norm.includes('đang hoạt động')) {
+    return 'active';
+  }
+  return 'unknown';
+}
+
+app.post('/api/risk/check-taxpayer', async (req, res) => {
+  const rawCodes = req.body?.taxCodes;
+  if (!Array.isArray(rawCodes)) {
+    return res.status(400).json({ success: false, message: 'Danh sách taxCodes không hợp lệ.' });
+  }
+
+  const normalizedCodes: string[] = [];
+  const seen = new Set<string>();
+  for (const item of rawCodes) {
+    const cleaned = String(item || '').trim().replace(/\s+/g, '');
+    if (!MST_STRICT_REGEX.test(cleaned)) continue;
+    if (!seen.has(cleaned)) {
+      seen.add(cleaned);
+      normalizedCodes.push(cleaned);
+    }
+    if (normalizedCodes.length >= 25) break;
+  }
+
+  if (normalizedCodes.length === 0) {
+    return res.status(400).json({ success: false, message: 'Không có Mã số thuế hợp lệ (10 hoặc 13 chữ số).' });
+  }
+
+  const lookupOne = async (taxCode: string) => {
+    const checkedAt = new Date().toISOString();
+    try {
+      const targetUrl = `https://api.vietqr.io/v2/business/${encodeURIComponent(taxCode)}`;
+      const upstream = await fetch(targetUrl, {
+        method: 'GET',
+        headers: {
+          'Accept': 'application/json',
+          'User-Agent': 'GDT-Invoice-Risk-Checker/1.0'
+        },
+        signal: AbortSignal.timeout(8000)
+      });
+
+      if (upstream.status === 404) {
+        return {
+          taxCode,
+          name: '',
+          address: '',
+          statusText: 'Không tìm thấy MST trên CSDL công khai',
+          category: 'not_found' as const,
+          checkedAt
+        };
+      }
+
+      if (!upstream.ok) {
+        return {
+          taxCode,
+          name: '',
+          address: '',
+          statusText: `Không thể tra cứu (HTTP ${upstream.status})`,
+          category: 'unknown' as const,
+          checkedAt
+        };
+      }
+
+      const payload: any = await upstream.json().catch(() => null);
+      if (payload?.code === '00' && payload?.data) {
+        const statusText = String(payload.data.status || 'Chưa rõ trạng thái').slice(0, 200);
+        return {
+          taxCode: String(payload.data.id || taxCode).slice(0, 20),
+          name: String(payload.data.name || payload.data.shortName || '').slice(0, 250),
+          address: String(payload.data.address || '').slice(0, 350),
+          statusText,
+          category: classifyTaxpayerStatus(statusText),
+          checkedAt
+        };
+      }
+
+      return {
+        taxCode,
+        name: '',
+        address: '',
+        statusText: String(payload?.desc || 'Không tìm thấy thông tin MST').slice(0, 200),
+        category: 'not_found' as const,
+        checkedAt
+      };
+    } catch (err: any) {
+      return {
+        taxCode,
+        name: '',
+        address: '',
+        statusText: /abort|timeout/i.test(String(err?.message || '')) ? 'Hết thời gian tra cứu (8s)' : 'Lỗi kết nối tra cứu MST',
+        category: 'unknown' as const,
+        checkedAt
+      };
+    }
+  };
+
+  // Bounded concurrency of 4 upstream lookups
+  const results: Awaited<ReturnType<typeof lookupOne>>[] = [];
+  for (let i = 0; i < normalizedCodes.length; i += 4) {
+    const batch = normalizedCodes.slice(i, i + 4);
+    const batchResults = await Promise.all(batch.map(lookupOne));
+    results.push(...batchResults);
+  }
+
+  return res.json({ success: true, results });
 });
 
 // Global process safety handlers

@@ -17,9 +17,11 @@ import {
   CheckCircle2,
   Copy,
   Check,
-  FileUp
+  FileUp,
+  ShieldAlert
 } from 'lucide-react';
 import { GDTInvoice } from '../types';
+import { InvoiceRiskAssessment } from '../services/invoiceRiskEngine';
 import { generateGDTInvoiceXml } from '../utils/xmlGenerator';
 import { generateInvoiceQrCode } from '../utils/pdfExporter';
 import { 
@@ -62,6 +64,7 @@ interface InvoiceDetailModalProps {
   onUpdateInvoice?: (invoice: GDTInvoice) => void;
   token?: string;
   cookieHeader?: string;
+  riskAssessment?: InvoiceRiskAssessment;
 }
 
 // Keep the provider's own HTML pagination when it is displayed inside the modal.
@@ -76,7 +79,8 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
   onDownloadXml: _onDownloadXml,
   onUpdateInvoice,
   token,
-  cookieHeader
+  cookieHeader,
+  riskAssessment
 }) => {
   const { toast, showAlert } = useNotification();
   const [currentInvoice, setCurrentInvoice] = useState<GDTInvoice | null>(invoice);
@@ -1857,6 +1861,46 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
         {/* Modal Main Body */}
         <div className="flex-1 overflow-y-auto p-3 sm:p-6 bg-slate-950 flex justify-center items-start">
           <div className="w-full flex flex-col items-center">
+            {/* Early Risk Warning Banner */}
+            {riskAssessment && riskAssessment.flags.length > 0 && (
+              <div
+                className={`w-full max-w-[820px] mb-3 px-4 py-3 rounded-lg border text-xs ${
+                  riskAssessment.level === 'high'
+                    ? 'bg-rose-950/85 border-rose-700/70 text-rose-100'
+                    : riskAssessment.level === 'medium'
+                      ? 'bg-amber-950/85 border-amber-700/70 text-amber-100'
+                      : 'bg-slate-900 border-slate-700 text-slate-200'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <div className="flex items-center gap-2 font-bold">
+                    {riskAssessment.level === 'high' ? (
+                      <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0" />
+                    ) : (
+                      <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                    )}
+                    <span>
+                      Cảnh báo rủi ro hóa đơn ({riskAssessment.flags.length} dấu hiệu ·{' '}
+                      {riskAssessment.level === 'high'
+                        ? 'Rủi ro cao'
+                        : riskAssessment.level === 'medium'
+                          ? 'Cảnh báo trung bình'
+                          : 'Lưu ý'}
+                      )
+                    </span>
+                  </div>
+                </div>
+                <ul className="space-y-1 text-[11px] opacity-95">
+                  {riskAssessment.flags.map((flag) => (
+                    <li key={flag.code}>
+                      <strong>• {flag.title}:</strong> {flag.detail}
+                      {flag.legalBasis ? ` (${flag.legalBasis})` : ''}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
             {/* 4Si Error Banner */}
             {fourSiError && (
               <div className="w-full max-w-[820px] mb-3 px-4 py-2.5 bg-red-950/90 border border-red-700/60 rounded-lg text-xs text-red-200 flex items-center justify-between gap-3 shadow-md">

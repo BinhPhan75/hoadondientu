@@ -28,11 +28,24 @@ import { resolveInvoiceProvider } from './utils/providerRouting';
 import { loadOriginalInvoice } from './services/originalInvoiceLoader';
 import { executeGdtLogin, executeGdtInvoiceQuery, executeGdtInvoiceDetail, executeGdtPosCaptcha, executeGdtPosCaptchaSolve } from './utils/gdtQueryClient';
 import type { PosCaptchaResult, PosCaptchaSolveResult, QueryInvoicesResult, QueryInvoicesOptions } from './utils/gdtQueryClient';
-import { RefreshCw, ArrowDownLeft, ArrowUpRight, FileText } from 'lucide-react';
+import { RefreshCw, ArrowDownLeft, ArrowUpRight, FileText, ShieldAlert } from 'lucide-react';
 import { useNotification } from './context/NotificationContext';
 import { LoginScreen } from './components/LoginScreen';
 import { UserManagementModal } from './components/UserManagementModal';
 import { VatTaxDeclarationView } from './components/VatTaxDeclarationView';
+import { InvoiceRiskView } from './components/InvoiceRiskView';
+import {
+  analyzeInvoicesRisk,
+  loadRiskConfig,
+  loadTaxpayerStatusCache,
+  loadWatchlist,
+  RiskConfig,
+  saveRiskConfig,
+  saveTaxpayerStatusCache,
+  saveWatchlist,
+  TaxpayerStatusInfo,
+  WatchlistEnterprise
+} from './services/invoiceRiskEngine';
 import { 
   getStoredUserSession, 
   logoutSupabase, 
@@ -156,15 +169,40 @@ export default function App() {
       sellerTaxCode: '',
       buyerTaxCode: '',
       searchKeyword: '',
-      taxRateFilter: 'all'
+      taxRateFilter: 'all',
+      riskFilter: 'all'
     };
   });
 
-  // Active Report Tab: 'purchase' (Bảng kê mua vào 01-2) | 'sold' (Bảng kê bán ra 01-1) | 'declaration' (Tờ khai 01/GTGT)
-  const [activeReportTab, setActiveReportTab] = useState<'purchase' | 'sold' | 'declaration'>('purchase');
+  // Active Report Tab: 'purchase' (01-2) | 'sold' (01-1) | 'declaration' (01/GTGT) | 'risk' (Cảnh báo rủi ro)
+  const [activeReportTab, setActiveReportTab] = useState<'purchase' | 'sold' | 'declaration' | 'risk'>('purchase');
+
+  // Early Warning & Invoice Risk Engine State
+  const [watchlist, setWatchlist] = useState<WatchlistEnterprise[]>(() => loadWatchlist());
+  const [taxpayerStatuses, setTaxpayerStatuses] = useState<Record<string, TaxpayerStatusInfo>>(() =>
+    loadTaxpayerStatusCache()
+  );
+  const [riskConfig, setRiskConfig] = useState<RiskConfig>(() => loadRiskConfig());
 
   useEffect(() => {
-    if (activeReportTab !== 'declaration') {
+    saveWatchlist(watchlist);
+  }, [watchlist]);
+
+  useEffect(() => {
+    saveTaxpayerStatusCache(taxpayerStatuses);
+  }, [taxpayerStatuses]);
+
+  useEffect(() => {
+    saveRiskConfig(riskConfig);
+  }, [riskConfig]);
+
+  const riskSummary = useMemo(
+    () => analyzeInvoicesRisk(invoices, watchlist, taxpayerStatuses, riskConfig),
+    [invoices, watchlist, taxpayerStatuses, riskConfig]
+  );
+
+  useEffect(() => {
+    if (activeReportTab !== 'declaration' && activeReportTab !== 'risk') {
       if (filters.invoiceType === 'sold') {
         setActiveReportTab('sold');
       } else if (filters.invoiceType === 'purchase') {
@@ -373,9 +411,25 @@ export default function App() {
         }
       }
 
+      // 7. Risk Filter
+      if (filters.riskFilter && filters.riskFilter !== 'all') {
+        const assess = riskSummary.assessmentsById[inv.id];
+        if (!assess) return false;
+        if (filters.riskFilter === 'any_risk' && assess.flags.length === 0) return false;
+        if (filters.riskFilter === 'high' && assess.level !== 'high') return false;
+        if (filters.riskFilter === 'medium' && assess.level !== 'medium') return false;
+        if (filters.riskFilter === 'k_anomaly' && !assess.flags.some(f => f.category === 'k_coefficient')) return false;
+        if (
+          filters.riskFilter === 'blacklist' &&
+          !assess.flags.some(f => f.category === 'blacklist' || f.category === 'taxpayer_status')
+        ) {
+          return false;
+        }
+      }
+
       return true;
     });
-  }, [invoices, filters, activeReportTab]);
+  }, [invoices, filters, activeReportTab, riskSummary]);
 
   // Handlers for Row Selection
   const handleToggleSelect = (invoice: GDTInvoice) => {
@@ -1906,7 +1960,8 @@ export default function App() {
       sellerTaxCode: '',
       buyerTaxCode: '',
       searchKeyword: '',
-      taxRateFilter: 'all'
+      taxRateFilter: 'all',
+      riskFilter: 'all'
     });
     setSelectedInvoices([]);
     setConsoleLogs(prev => [
@@ -2092,6 +2147,33 @@ export default function App() {
                 TT 80/2021
               </span>
             </button>
+
+            {/* Tab 4: Cảnh báo rủi ro hóa đơn & Hệ số K */}
+            <button
+              type="button"
+              onClick={() => {
+                setActiveReportTab('risk');
+              }}
+              className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap shadow-2xs ${
+                activeReportTab === 'risk'
+                  ? 'bg-rose-600 text-white shadow-rose-500/20'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200/80 hover:text-slate-900 border border-slate-200/70'
+              }`}
+            >
+              <ShieldAlert className={`w-3.5 h-3.5 ${activeReportTab === 'risk' ? 'text-white' : 'text-rose-600'}`} />
+              <span>Cảnh báo rủi ro HĐ</span>
+              <span className={`text-[11px] font-mono font-bold px-1.5 py-0.2 rounded ${
+                activeReportTab === 'risk'
+                  ? 'bg-rose-700/70 text-white'
+                  : riskSummary.highRiskCount > 0
+                    ? 'bg-rose-100 text-rose-800'
+                    : riskSummary.mediumRiskCount > 0
+                      ? 'bg-amber-100 text-amber-800'
+                      : 'bg-slate-200 text-slate-700'
+              }`}>
+                {riskSummary.highRiskCount + riskSummary.mediumRiskCount}
+              </span>
+            </button>
           </div>
 
           <div className="hidden lg:flex items-center gap-2 text-xs text-slate-500">
@@ -2113,6 +2195,20 @@ export default function App() {
             onSwitchToSold={() => {
               selectReportTab('sold');
             }}
+          />
+        ) : activeReportTab === 'risk' ? (
+          <InvoiceRiskView
+            invoices={invoices}
+            account={account}
+            riskSummary={riskSummary}
+            watchlist={watchlist}
+            onUpdateWatchlist={setWatchlist}
+            taxpayerStatuses={taxpayerStatuses}
+            onUpdateTaxpayerStatuses={setTaxpayerStatuses}
+            riskConfig={riskConfig}
+            onUpdateRiskConfig={setRiskConfig}
+            onViewInvoice={(inv) => setSelectedInvoiceForDetail(inv)}
+            onQuickSyncPeriod={() => handleRunCrawler(undefined, 'both')}
           />
         ) : (
           <>
@@ -2158,7 +2254,7 @@ export default function App() {
               <InvoiceTable
                 invoices={filteredInvoices}
                 selectedInvoices={selectedInvoices}
-                invoiceType={filters.invoiceType === 'both' ? activeReportTab : filters.invoiceType}
+                invoiceType={filters.invoiceType === 'both' ? (activeReportTab === 'sold' ? 'sold' : 'purchase') : filters.invoiceType}
                 onToggleSelect={handleToggleSelect}
                 onToggleSelectAll={handleToggleSelectAll}
                 onViewDetail={(inv) => setSelectedInvoiceForDetail(inv)}
@@ -2171,6 +2267,7 @@ export default function App() {
                 currentDateRange={{ from: filters.fromDate, to: filters.toDate }}
                 currentMst={account.taxCode}
                 hasSearched={hasSearched}
+                riskAssessments={riskSummary.assessmentsById}
               />
             </div>
           </>
@@ -2240,6 +2337,7 @@ export default function App() {
           }}
           token={gdtSession?.token}
           cookieHeader={gdtSession?.cookieHeader}
+          riskAssessment={riskSummary.assessmentsById[selectedInvoiceForDetail.id]}
         />
       )}
 

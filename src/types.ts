@@ -140,6 +140,7 @@ export interface FilterParams {
   buyerTaxCode: string;
   searchKeyword: string;
   taxRateFilter: string; // 'all' | '0%' | '5%' | '8%' | '10%' | 'kct'
+  riskFilter?: 'all' | 'any_risk' | 'high' | 'medium' | 'k_anomaly' | 'blacklist';
   minAmount?: number;
   maxAmount?: number;
 }

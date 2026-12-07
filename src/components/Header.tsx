@@ -31,7 +31,7 @@ interface HeaderProps {
   onOpenUserManagement?: () => void;
   isSidebarCollapsed?: boolean;
   onToggleSidebar?: () => void;
-  activeReportTab?: 'purchase' | 'sold' | 'declaration';
+  activeReportTab?: 'purchase' | 'sold' | 'declaration' | 'risk';
 }
 
 export const Header: React.FC<HeaderProps> = ({
