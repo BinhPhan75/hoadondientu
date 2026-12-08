@@ -3,6 +3,7 @@
  * Manages authentication, user session persistence, and user management
  */
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { safeStorage } from '../utils/safeStorage';
 
 export interface SupabaseUser {
   id: string;
@@ -54,14 +55,14 @@ export const getSupabaseConfig = (): SupabaseConfig => {
 };
 
 export const saveSupabaseConfig = (url: string, anonKey: string): void => {
-  localStorage.setItem(STORAGE_KEY_CONFIG_URL, url.trim());
-  localStorage.setItem(STORAGE_KEY_CONFIG_KEY, anonKey.trim());
+  safeStorage.setItem(STORAGE_KEY_CONFIG_URL, url.trim());
+  safeStorage.setItem(STORAGE_KEY_CONFIG_KEY, anonKey.trim());
   _supabaseInstance = null; // Reset instance to recreate with new config
 };
 
 export const clearSupabaseConfig = (): void => {
-  localStorage.removeItem(STORAGE_KEY_CONFIG_URL);
-  localStorage.removeItem(STORAGE_KEY_CONFIG_KEY);
+  safeStorage.removeItem(STORAGE_KEY_CONFIG_URL);
+  safeStorage.removeItem(STORAGE_KEY_CONFIG_KEY);
   _supabaseInstance = null;
 };
 
@@ -86,7 +87,7 @@ export const getSupabaseClient = (): SupabaseClient => {
  */
 export const getStoredUserSession = (): SupabaseUser | null => {
   try {
-    const saved = localStorage.getItem(STORAGE_KEY_USER_SESSION);
+    const saved = safeStorage.getItem(STORAGE_KEY_USER_SESSION);
     if (!saved) return null;
     return JSON.parse(saved) as SupabaseUser;
   } catch {
@@ -99,8 +100,8 @@ export const getStoredUserSession = (): SupabaseUser | null => {
  */
 export const storeUserSession = (user: SupabaseUser, remember: boolean = true): void => {
   try {
-    localStorage.setItem(STORAGE_KEY_REMEMBER_AUTH, remember ? 'true' : 'false');
-    localStorage.setItem(STORAGE_KEY_USER_SESSION, JSON.stringify(user));
+    safeStorage.setItem(STORAGE_KEY_REMEMBER_AUTH, remember ? 'true' : 'false');
+    safeStorage.setItem(STORAGE_KEY_USER_SESSION, JSON.stringify(user));
   } catch (err) {
     console.error('Failed to store user session:', err);
   }
@@ -114,7 +115,7 @@ export const logoutSupabase = async (): Promise<void> => {
     const client = getSupabaseClient();
     await client.auth.signOut().catch(() => {});
   } catch {}
-  localStorage.removeItem(STORAGE_KEY_USER_SESSION);
+  safeStorage.removeItem(STORAGE_KEY_USER_SESSION);
 };
 
 /**

@@ -1,4 +1,5 @@
 import React from 'react';
+import { cleanTransientCache, cleanAllStorageExceptAccount } from '../utils/safeStorage';
 
 interface ErrorBoundaryProps {
   children: React.ReactNode;
@@ -11,12 +12,8 @@ interface ErrorBoundaryState {
 
 /**
  * Bọc toàn bộ ứng dụng để một lỗi render bất ngờ ở BẤT KỲ component con nào
- * (ví dụ: modal xem chi tiết hóa đơn nhận dữ liệu bất thường sau khi đã đóng)
- * không làm sập toàn bộ cây React thành TRANG TRẮNG buộc người dùng phải tải
- * lại trang. Thay vào đó hiển thị màn hình khôi phục kèm nút "Thử lại".
- *
- * Lưu ý: đây là lưới an toàn (safety net), không thay thế việc sửa tận gốc
- * nguyên nhân gây lỗi trong từng component.
+ * không làm sập toàn bộ cây React thành TRANG TRẮNG.
+ * Hỗ trợ tự động giải phóng bộ nhớ khi trình duyệt bị tràn dung lượng (QuotaExceededError).
  */
 export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundaryState> {
   constructor(props: ErrorBoundaryProps) {
@@ -25,19 +22,48 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   }
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    // Nếu gặp lỗi do tràn dung lượng localStorage, tự động dọn dẹp các cache hóa đơn chi tiết
+    if (error?.message && (error.message.includes('QuotaExceeded') || error.message.includes('Storage') || error.message.includes('quota'))) {
+      try {
+        cleanTransientCache();
+      } catch {}
+    }
     return { hasError: true, error };
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo) {
     console.error('[ErrorBoundary] Lỗi render không mong muốn:', error, info.componentStack);
+    if (error?.message && (error.message.includes('QuotaExceeded') || error.message.includes('Storage') || error.message.includes('quota'))) {
+      try {
+        cleanTransientCache();
+      } catch {}
+    }
   }
 
   private handleRetry = () => {
+    try {
+      cleanTransientCache();
+    } catch {}
     this.setState({ hasError: false, error: null });
+  };
+
+  private handleCleanAndReload = () => {
+    try {
+      cleanAllStorageExceptAccount();
+    } catch {}
+    window.location.reload();
   };
 
   render() {
     if (this.state.hasError) {
+      const isStorageError = Boolean(
+        this.state.error?.message && (
+          this.state.error.message.includes('QuotaExceeded') ||
+          this.state.error.message.includes('Storage') ||
+          this.state.error.message.includes('quota')
+        )
+      );
+
       return (
         <div
           style={{
@@ -52,10 +78,13 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
             fontFamily: 'inherit'
           }}
         >
-          <h2 style={{ margin: 0, color: '#b91c1c' }}>Đã xảy ra lỗi hiển thị</h2>
+          <h2 style={{ margin: 0, color: '#b91c1c' }}>
+            {isStorageError ? 'Bộ nhớ đệm trình duyệt bị đầy' : 'Đã xảy ra lỗi hiển thị'}
+          </h2>
           <p style={{ maxWidth: 480, color: '#4b5563', margin: 0 }}>
-            Một phần giao diện gặp lỗi bất ngờ (thường do dữ liệu hóa đơn không đúng định dạng).
-            Bạn có thể thử lại mà không mất dữ liệu đã tải, hoặc tải lại toàn bộ trang nếu vẫn còn lỗi.
+            {isStorageError
+              ? 'Dung lượng lưu trữ cục bộ (localStorage) của trình duyệt đã đạt giới hạn do lưu nhiều chi tiết hóa đơn. Vui lòng bấm nút bên dưới để giải phóng bộ nhớ đệm và tiếp tục sử dụng.'
+              : 'Một phần giao diện gặp lỗi bất ngờ. Bạn có thể thử lại mà không mất dữ liệu đã tải, hoặc tải lại toàn bộ trang nếu vẫn còn lỗi.'}
           </p>
           {this.state.error?.message && (
             <pre
@@ -73,7 +102,23 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
               {this.state.error.message}
             </pre>
           )}
-          <div style={{ display: 'flex', gap: 12 }}>
+          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', justifyContent: 'center' }}>
+            {isStorageError ? (
+              <button
+                onClick={this.handleCleanAndReload}
+                style={{
+                  padding: '8px 18px',
+                  borderRadius: 8,
+                  border: 'none',
+                  background: '#059669',
+                  color: '#fff',
+                  fontWeight: 600,
+                  cursor: 'pointer'
+                }}
+              >
+                Dọn sạch bộ nhớ đệm & Khôi phục ngay
+              </button>
+            ) : null}
             <button
               onClick={this.handleRetry}
               style={{

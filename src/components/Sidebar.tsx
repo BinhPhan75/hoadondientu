@@ -24,6 +24,7 @@ import { convertSvgToSharpPng } from '../utils/captchaOcrHelper';
 import { executeGdtCaptcha } from '../utils/gdtQueryClient';
 import { solveCaptchaWithClientTemplateMatching } from '../utils/clientTemplateCaptchaSolver';
 import { resolveTaxpayerInfo } from '../services/taxpayerLookupService';
+import { safeStorage } from '../utils/safeStorage';
 
 export interface CrawlerCredentials {
   taxCode: string;
@@ -316,7 +317,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const handleMstBlur = () => {
     const trimmed = localMst.trim();
     try {
-      if (trimmed) localStorage.setItem('gdt_saved_tax_code', trimmed);
+      if (trimmed) safeStorage.setItem('gdt_saved_tax_code', trimmed);
     } catch {}
     if (trimmed !== account.taxCode) {
       const isPlaceholder = !account.taxpayerName || account.taxpayerName.startsWith('DOANH NGHIỆP NỘP THUẾ');
@@ -347,7 +348,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const handlePasswordBlur = () => {
     const trimmed = localPassword.trim();
     try {
-      if (trimmed) localStorage.setItem('gdt_saved_password', trimmed);
+      if (trimmed) safeStorage.setItem('gdt_saved_password', trimmed);
     } catch {}
     if (trimmed !== account.password) {
       onUpdateAccount({
@@ -383,8 +384,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
     // Luôn lưu thông tin MST và mật khẩu vào local máy người dùng
     try {
-      localStorage.setItem('gdt_saved_tax_code', mst);
-      if (pwd) localStorage.setItem('gdt_saved_password', pwd);
+      safeStorage.setItem('gdt_saved_tax_code', mst);
+      if (pwd) safeStorage.setItem('gdt_saved_password', pwd);
     } catch {}
 
     // Reuse an authenticated GDT session. Do not force another CAPTCHA on

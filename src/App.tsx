@@ -52,6 +52,7 @@ import {
   logoutSupabase, 
   SupabaseUser 
 } from './services/supabaseClient';
+import { safeStorage, cleanTransientCache } from './utils/safeStorage';
 
 // Query each invoice direction independently: do not lose successful data if
 // the other direction times out or is rejected by GDT.
@@ -235,9 +236,9 @@ export default function App() {
                 address: res.address || prev.address
               };
               try {
-                const savedConfig = localStorage.getItem('gdt_account_config');
+                const savedConfig = safeStorage.getItem('gdt_account_config');
                 const parsed = savedConfig ? JSON.parse(savedConfig) : {};
-                localStorage.setItem('gdt_account_config', JSON.stringify({
+                safeStorage.setItem('gdt_account_config', JSON.stringify({
                   ...parsed,
                   taxpayerName: updated.taxpayerName,
                   address: updated.address
@@ -358,27 +359,32 @@ export default function App() {
     }
   ]);
 
-  // Lưu thông tin MST và mật khẩu đăng nhập Cổng Thuế ở local máy người dùng
+  // Lưu thông tin MST và mật khẩu đăng nhập Cổng Thuế ở local máy người dùng một cách an toàn
   useEffect(() => {
-    if (account.rememberMe) {
-      localStorage.setItem('gdt_account_config', JSON.stringify(account));
-      if (account.taxCode) localStorage.setItem('gdt_saved_tax_code', account.taxCode);
-      if (account.password) localStorage.setItem('gdt_saved_password', account.password);
-    } else {
-      localStorage.removeItem('gdt_account_config');
-      localStorage.removeItem('gdt_saved_tax_code');
-      localStorage.removeItem('gdt_saved_password');
+    try {
+      if (account.rememberMe) {
+        safeStorage.setItem('gdt_account_config', JSON.stringify(account));
+        if (account.taxCode) safeStorage.setItem('gdt_saved_tax_code', account.taxCode);
+        if (account.password) safeStorage.setItem('gdt_saved_password', account.password);
+      } else {
+        safeStorage.removeItem('gdt_account_config');
+        safeStorage.removeItem('gdt_saved_tax_code');
+        safeStorage.removeItem('gdt_saved_password');
+      }
+    } catch (err) {
+      console.warn('[App] Không thể lưu cấu hình tài khoản cục bộ:', err);
     }
   }, [account]);
 
-  // Xóa trắng toàn bộ danh sách hóa đơn khi reload trang hoặc mở mới, loại bỏ dữ liệu cũ/giả lập
+  // Xóa trắng toàn bộ danh sách hóa đơn khi reload trang hoặc mở mới, dọn dẹp cache hóa đơn tạm thời
   useEffect(() => {
     setInvoices([]);
     setSelectedInvoices([]);
     setHasSearched(false);
     try {
-      localStorage.removeItem('gdt_saved_invoices');
-      localStorage.removeItem('gdt_sidebar_collapsed');
+      cleanTransientCache();
+      safeStorage.removeItem('gdt_saved_invoices');
+      safeStorage.removeItem('gdt_sidebar_collapsed');
     } catch {}
     // Bắt buộc mở menu bên trái khi khách hàng mở webapp để nhập thông tin đăng nhập
     setIsSidebarCollapsed(false);
@@ -573,7 +579,7 @@ export default function App() {
 
   const readCachedInvoice = (invoice: GDTInvoice): GDTInvoice | null => {
     try {
-      const raw = localStorage.getItem(getInvoiceCacheKey(invoice));
+      const raw = safeStorage.getItem(getInvoiceCacheKey(invoice));
       if (!raw) return null;
       const cached = JSON.parse(raw) as GDTInvoice;
       return cached?.sourceCompleteness === 'detail' && hasGenuineItems(cached.items) ? cached : null;
@@ -584,7 +590,9 @@ export default function App() {
 
   const writeCachedInvoice = (invoice: GDTInvoice) => {
     try {
-      localStorage.setItem(getInvoiceCacheKey(invoice), JSON.stringify(invoice));
+      // Loại bỏ các chuỗi XML và Base64 dung lượng lớn để không làm đầy bộ nhớ 5MB của localStorage
+      const { rawXml, pdfBase64, ...lightweight } = invoice as any;
+      safeStorage.setItem(getInvoiceCacheKey(invoice), JSON.stringify(lightweight));
     } catch (error) {
       console.warn('[Local invoice cache] Không lưu được dữ liệu chi tiết:', error);
     }

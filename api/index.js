@@ -1034,7 +1034,7 @@ function isTrustedThaiSonPortalUrl(value2) {
 }
 function rememberThaiSonPortalForSeller(taxCode, url) {
   const seller = String(taxCode || "").trim();
-  if (!/^\d{10}(?:-\d{3})?$/.test(seller) || !isTrustedThaiSonPortalUrl(url)) return false;
+  if (!/^(?:\d{12}|\d{10}(?:-\d{3})?)$/.test(seller) || !isTrustedThaiSonPortalUrl(url)) return false;
   const parsedUrl = new URL(url);
   if (parsedUrl.hostname === "einvoice.vn" || parsedUrl.hostname === "www.einvoice.vn") return false;
   const clean = parsedUrl.origin + "/";
@@ -1071,7 +1071,7 @@ function lookupPortalForSeller(taxCode) {
 function easyInvoiceLookupPortals(sellerMst, explicitUrl) {
   const common = "https://tracuu.easyinvoice.vn/Search/Index";
   const cleanMst = String(sellerMst || "").trim();
-  const seller = /^\d{10}(?:-?\d{3})?$/.test(cleanMst) ? `https://${cleanMst.replace(/\D/g, "")}hd.easyinvoice.com.vn/Search/Index` : void 0;
+  const seller = /^(?:\d{12}|\d{10}(?:-?\d{3})?)$/.test(cleanMst) ? `https://${cleanMst.replace(/\D/g, "")}hd.easyinvoice.com.vn/Search/Index` : void 0;
   let explicit;
   if (explicitUrl) {
     try {
@@ -7770,7 +7770,7 @@ var MinvoiceDriver = class extends BaseInvoiceProviderDriver {
     const portal = "https://tracuuhoadon.minvoice.com.vn/tra-cuu-hoa-don";
     const taxCode = (options?.customInfo?.sellerTaxCode || info.sellerTaxCode || "").trim();
     const lookupCode = (options?.customInfo?.lookupCode || info.lookupCode || "").trim();
-    if (!/^\d{10}(?:-\d{3})?$/.test(taxCode) || !/^[A-Za-z0-9_-]{6,128}$/.test(lookupCode) || lookupCode === info.cqtCode) {
+    if (!/^(?:\d{12}|\d{10}(?:-\d{3})?)$/.test(taxCode) || !/^[A-Za-z0-9_-]{6,128}$/.test(lookupCode) || lookupCode === info.cqtCode) {
       throw new OriginalInvoiceError(
         "M-invoice c\u1EA7n MST ng\u01B0\u1EDDi b\xE1n v\xE0 m\xE3 tra c\u1EE9u (S\u1ED1 b\u1EA3o m\u1EADt) h\u1EE3p l\u1EC7 t\u1EEB XML.",
         this.providerCode,
@@ -8299,7 +8299,7 @@ var WinInvoiceDriver = class extends BaseInvoiceProviderDriver {
       return fail("Kh\xF4ng c\xF3 XML WINinvoice h\u1EE3p l\u1EC7.", "WININVOICE_XML_REQUIRED");
     }
     const { lookupCode, companyCode } = winInvoiceFields(info.rawXml || "");
-    if (!/^[A-Za-z0-9_-]{6,64}$/.test(lookupCode) || !/^\d{10}(?:-\d{3})?$/.test(companyCode)) {
+    if (!/^[A-Za-z0-9_-]{6,64}$/.test(lookupCode) || !/^(?:\d{12}|\d{10}(?:-\d{3})?)$/.test(companyCode)) {
       return fail("Thi\u1EBFu privateCode ho\u1EB7c cmpnKey h\u1EE3p l\u1EC7.", "WININVOICE_MISSING_CODES");
     }
     const timeout = Math.min(options?.timeoutMs || 25e3, 45e3);
@@ -10844,9 +10844,6 @@ app.get("/api/gdt/captcha", async (req, res) => {
     const errText = await gdtRes.text();
     console.info("[GDT Captcha Fetch Notice]: HTTP", gdtRes.status, errText.substring(0, 100));
   } catch (error) {
-    // Note: Live GDT portal is geo-restricted to Vietnamese IP addresses.
-    // When backend runs on Cloud instances outside Vietnam, this fallback is expected
-    // and the client immediately continues with direct in-browser fetch or simulated session.
   }
   return res.json({
     success: false,
@@ -11303,7 +11300,7 @@ app.post("/api/gdt/query-invoices", async (req, res) => {
               "Action": source === "sco-query" ? type === "sold" ? "Xem%20h%C3%B3a%20%C4%91%C6%A1n%20(h%C3%B3a%20%C4%91%C6%A1n%20m%C3%A1y%20t%C3%ADnh%20ti%E1%BB%81n%20b%C3%A1n%20ra)" : "Xem%20h%C3%B3a%20%C4%91%C6%A1n%20(h%C3%B3a%20%C4%91%C6%A1n%20m%C3%A1y%20t%C3%ADnh%20ti%E1%BB%81n%20mua%20v%C3%A0o)" : "",
               ...sanitizedCookie || queryCaptcha?.cookie ? { "Cookie": mergeCookieHeaders(sanitizedCookie, queryCaptcha?.cookie) } : {}
             }
-          }, 1, 15e3, vietnamProxy);
+          }, 1, 25e3, vietnamProxy);
           if (resp.status === 401) {
             console.warn(`[GDT Query ${source}/${type} 401 Unauthorized]: Token rejected by GDT.`);
             if (source === "sco-query" && queryCaptcha) return { error: "CAPTCHA_INVALID" };
@@ -11355,11 +11352,13 @@ app.post("/api/gdt/query-invoices", async (req, res) => {
             break;
           }
         } catch (err) {
-          console.warn(`[GDT Query ${source}/${type} Exception ${chunkFrom}..${chunkTo} (attempt ${attempt + 1})]:`, err.message);
+          const isAbort = err?.name === "AbortError" || /aborted/i.test(String(err?.message || ""));
           if (attempt < maxRetries) {
-            await sleep(1e3);
+            console.info(`[GDT Query ${source}/${type} Retry ${chunkFrom}..${chunkTo} (attempt ${attempt + 1})]:`, isAbort ? "Timeout 25s, retrying..." : err?.message);
+            await sleep((attempt + 1) * 900);
             continue;
           }
+          console.warn(`[GDT Query ${source}/${type} Exception ${chunkFrom}..${chunkTo} (attempt ${attempt + 1})]:`, isAbort ? "Request timed out after 25s" : err?.message);
           break;
         }
       }
@@ -11456,8 +11455,24 @@ app.post("/api/gdt/query-invoices", async (req, res) => {
     }
     return accumulated;
   };
+  const getChunkSpanDays = (fromStr, toStr) => {
+    const startMs = Date.parse(`${fromStr}T00:00:00Z`);
+    const endMs = Date.parse(`${toStr}T00:00:00Z`);
+    if (isNaN(startMs) || isNaN(endMs)) return 1;
+    return Math.max(1, Math.round((endMs - startMs) / 864e5) + 1);
+  };
   const fetchAllChunksForType = async (type, source = "query", chunks = source === "sco-query" ? posDateChunks : dateChunks) => {
     let allInvoices = [];
+    const seenOverall = /* @__PURE__ */ new Set();
+    const appendDedup = (items) => {
+      for (const inv of items) {
+        const key = `${inv.khhdon}_${inv.shdon}_${inv.nbmst}_${inv.isPos ? "pos" : "std"}`;
+        if (!seenOverall.has(key)) {
+          seenOverall.add(key);
+          allInvoices.push(inv);
+        }
+      }
+    };
     for (let i = 0; i < chunks.length; i++) {
       const chunk = chunks[i];
       if (i > 0) {
@@ -11495,10 +11510,24 @@ app.post("/api/gdt/query-invoices", async (req, res) => {
         return { error: "WAF_BLOCKED" };
       }
       if (source === "query" && chunkResult?.error) {
+        const spanDays = getChunkSpanDays(chunk.from, chunk.to);
+        if (spanDays > 10) {
+          const splitDays = spanDays > 16 ? 15 : 7;
+          const subChunks = splitDateRangeIntoFixedChunks(chunk.from, chunk.to, splitDays);
+          console.info(`[GDT Query ${source}/${type}] Chunk ${chunk.from}..${chunk.to} failed (${chunkResult.error}); splitting into ${subChunks.length} smaller ranges (${splitDays}d)...`);
+          const subResult = await fetchAllChunksForType(type, source, subChunks);
+          if (subResult?.error) {
+            return subResult;
+          }
+          if (Array.isArray(subResult)) {
+            appendDedup(subResult);
+            continue;
+          }
+        }
         return chunkResult;
       }
       if (Array.isArray(chunkResult)) {
-        allInvoices = allInvoices.concat(chunkResult);
+        appendDedup(chunkResult);
       }
     }
     return allInvoices;
@@ -12401,7 +12430,7 @@ app.post("/api/visnam/captcha", async (_req, res) => {
 });
 app.post("/api/visnam/auto-lookup", async (req, res) => {
   const { maSoBiMat, identity } = req.body || {};
-  if (typeof maSoBiMat !== "string" || !/^[A-Za-z0-9_/-]{4,64}$/.test(maSoBiMat.trim()) || !identity || !/^\d{10}(?:-\d{3})?$/.test(String(identity.sellerTaxCode || "")) || !/^[0-9A-Za-z]{2,20}$/.test(String(identity.invoiceSeries || "")) || !/^\d{1,10}$/.test(String(identity.invoiceNo || ""))) {
+  if (typeof maSoBiMat !== "string" || !/^[A-Za-z0-9_/-]{4,64}$/.test(maSoBiMat.trim()) || !identity || !/^(?:\d{12}|\d{10}(?:-\d{3})?)$/.test(String(identity.sellerTaxCode || "")) || !/^[0-9A-Za-z]{2,20}$/.test(String(identity.invoiceSeries || "")) || !/^\d{1,10}$/.test(String(identity.invoiceNo || ""))) {
     return res.status(400).json({ success: false, error: "Thi\u1EBFu th\xF4ng tin tra c\u1EE9u ho\u1EB7c h\xF3a \u0111\u01A1n kh\xF4ng h\u1EE3p l\u1EC7." });
   }
   const cleanSecret = maSoBiMat.trim();
@@ -12498,7 +12527,7 @@ app.post("/api/visnam/auto-lookup", async (req, res) => {
 });
 app.post("/api/visnam/lookup", async (req, res) => {
   const { key, captcha, maSoBiMat, identity } = req.body || {};
-  if (typeof key !== "string" || !/^[0-9a-f-]{36}$/i.test(key) || typeof captcha !== "string" || !/^[A-Za-z0-9]{3,8}$/.test(captcha.trim()) || typeof maSoBiMat !== "string" || !/^[A-Za-z0-9_/-]{4,64}$/.test(maSoBiMat.trim()) || !identity || !/^\d{10}(?:-\d{3})?$/.test(String(identity.sellerTaxCode || "")) || !/^[0-9A-Za-z]{2,20}$/.test(String(identity.invoiceSeries || "")) || !/^\d{1,10}$/.test(String(identity.invoiceNo || ""))) {
+  if (typeof key !== "string" || !/^[0-9a-f-]{36}$/i.test(key) || typeof captcha !== "string" || !/^[A-Za-z0-9]{3,8}$/.test(captcha.trim()) || typeof maSoBiMat !== "string" || !/^[A-Za-z0-9_/-]{4,64}$/.test(maSoBiMat.trim()) || !identity || !/^(?:\d{12}|\d{10}(?:-\d{3})?)$/.test(String(identity.sellerTaxCode || "")) || !/^[0-9A-Za-z]{2,20}$/.test(String(identity.invoiceSeries || "")) || !/^\d{1,10}$/.test(String(identity.invoiceNo || ""))) {
     return res.status(400).json({ success: false, error: "Thi\u1EBFu th\xF4ng tin tra c\u1EE9u ho\u1EB7c h\xF3a \u0111\u01A1n kh\xF4ng h\u1EE3p l\u1EC7." });
   }
   try {
@@ -13436,6 +13465,127 @@ app.all("/api/thaison/download-xml", async (req, res) => {
     console.error("[Th\xE1i S\u01A1n] L\u1ED7i t\u1EA3i XML g\u1ED1c:", error.message);
     res.status(500).json({ success: false, error: error.message });
   }
+});
+var MST_STRICT_REGEX = /^(?:\d{12}|\d{10}(?:-\d{3})?)$/;
+function classifyTaxpayerStatus(statusText) {
+  const norm = String(statusText || "").toLowerCase().trim();
+  if (!norm) return "unknown";
+  const riskyKeywords = [
+    "ng\u1EEBng ho\u1EA1t \u0111\u1ED9ng",
+    "t\u1EA1m ng\u1EEBng",
+    "\u0111\xF3ng m\xE3",
+    "\u0111\xE3 \u0111\xF3ng",
+    "gi\u1EA3i th\u1EC3",
+    "b\u1ECF tr\u1ED1n",
+    "kh\xF4ng ho\u1EA1t \u0111\u1ED9ng t\u1EA1i \u0111\u1ECBa ch\u1EC9",
+    "c\u01B0\u1EE1ng ch\u1EBF",
+    "ch\u1EDD \u0111\xF3ng",
+    "ch\u1EDD l\xE0m th\u1EE7 t\u1EE5c",
+    "ch\u1EA5m d\u1EE9t",
+    "ph\xE1 s\u1EA3n",
+    "thu h\u1ED3i"
+  ];
+  if (riskyKeywords.some((k) => norm.includes(k))) {
+    return "risky";
+  }
+  if (norm.includes("\u0111ang ho\u1EA1t \u0111\u1ED9ng")) {
+    return "active";
+  }
+  return "unknown";
+}
+app.post("/api/risk/check-taxpayer", async (req, res) => {
+  const rawCodes = req.body?.taxCodes;
+  if (!Array.isArray(rawCodes)) {
+    return res.status(400).json({ success: false, message: "Danh s\xE1ch taxCodes kh\xF4ng h\u1EE3p l\u1EC7." });
+  }
+  const normalizedCodes = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const item of rawCodes) {
+    const cleaned = String(item || "").trim().replace(/\s+/g, "");
+    if (!MST_STRICT_REGEX.test(cleaned)) continue;
+    if (!seen.has(cleaned)) {
+      seen.add(cleaned);
+      normalizedCodes.push(cleaned);
+    }
+    if (normalizedCodes.length >= 25) break;
+  }
+  if (normalizedCodes.length === 0) {
+    return res.status(400).json({
+      success: false,
+      message: "Kh\xF4ng c\xF3 M\xE3 s\u1ED1 thu\u1EBF h\u1EE3p l\u1EC7 (10 s\u1ED1, 10-3 s\u1ED1 ho\u1EB7c CCCD 12 s\u1ED1 theo TT 86/2024/TT-BTC)."
+    });
+  }
+  const lookupOne = async (taxCode) => {
+    const checkedAt = (/* @__PURE__ */ new Date()).toISOString();
+    const isPersonalId = /^\d{12}$/.test(taxCode);
+    try {
+      const targetUrl = `https://api.vietqr.io/v2/business/${encodeURIComponent(taxCode)}`;
+      const upstream = await fetch(targetUrl, {
+        method: "GET",
+        headers: {
+          "Accept": "application/json",
+          "User-Agent": "GDT-Invoice-Risk-Checker/1.0"
+        },
+        signal: AbortSignal.timeout(8e3)
+      });
+      if (upstream.status === 404) {
+        return {
+          taxCode,
+          name: "",
+          address: "",
+          statusText: isPersonalId ? "MST c\xE1 nh\xE2n / HKD (CCCD 12 s\u1ED1 - TT 86/2024/TT-BTC); CSDL doanh nghi\u1EC7p ch\u01B0a \u0111\u1ED3ng b\u1ED9 d\u1EEF li\u1EC7u HKD" : "Kh\xF4ng t\xECm th\u1EA5y MST tr\xEAn CSDL c\xF4ng khai",
+          category: isPersonalId ? "unknown" : "not_found",
+          checkedAt
+        };
+      }
+      if (!upstream.ok) {
+        return {
+          taxCode,
+          name: "",
+          address: "",
+          statusText: `Kh\xF4ng th\u1EC3 tra c\u1EE9u (HTTP ${upstream.status})`,
+          category: "unknown",
+          checkedAt
+        };
+      }
+      const payload = await upstream.json().catch(() => null);
+      if (payload?.code === "00" && payload?.data) {
+        const statusText = String(payload.data.status || "Ch\u01B0a r\xF5 tr\u1EA1ng th\xE1i").slice(0, 200);
+        return {
+          taxCode: String(payload.data.id || taxCode).slice(0, 20),
+          name: String(payload.data.name || payload.data.shortName || "").slice(0, 250),
+          address: String(payload.data.address || "").slice(0, 350),
+          statusText,
+          category: classifyTaxpayerStatus(statusText),
+          checkedAt
+        };
+      }
+      return {
+        taxCode,
+        name: "",
+        address: "",
+        statusText: isPersonalId ? "MST c\xE1 nh\xE2n / HKD (CCCD 12 s\u1ED1 - TT 86/2024/TT-BTC); ki\u1EC3m tra tr\u1EF1c ti\u1EBFp tr\xEAn tracuunnt.gdt.gov.vn" : String(payload?.desc || "Kh\xF4ng t\xECm th\u1EA5y th\xF4ng tin MST").slice(0, 200),
+        category: isPersonalId ? "unknown" : "not_found",
+        checkedAt
+      };
+    } catch (err) {
+      return {
+        taxCode,
+        name: "",
+        address: "",
+        statusText: /abort|timeout/i.test(String(err?.message || "")) ? "H\u1EBFt th\u1EDDi gian tra c\u1EE9u (8s)" : "L\u1ED7i k\u1EBFt n\u1ED1i tra c\u1EE9u MST",
+        category: "unknown",
+        checkedAt
+      };
+    }
+  };
+  const results = [];
+  for (let i = 0; i < normalizedCodes.length; i += 4) {
+    const batch = normalizedCodes.slice(i, i + 4);
+    const batchResults = await Promise.all(batch.map(lookupOne));
+    results.push(...batchResults);
+  }
+  return res.json({ success: true, results });
 });
 process.on("uncaughtException", (err) => {
   console.error("[Process uncaughtException]:", err);

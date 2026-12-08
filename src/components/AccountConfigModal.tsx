@@ -16,6 +16,7 @@ import { GDTAccountConfig } from '../types';
 import { convertSvgToSharpPng } from '../utils/captchaOcrHelper';
 import { executeGdtCaptcha, executeGdtLogin } from '../utils/gdtQueryClient';
 import { resolveTaxpayerInfo } from '../services/taxpayerLookupService';
+import { safeStorage } from '../utils/safeStorage';
 
 interface AccountConfigModalProps {
   isOpen: boolean;
@@ -204,8 +205,8 @@ export const AccountConfigModal: React.FC<AccountConfigModalProps> = ({
 
         // Lưu thông tin MST và mật khẩu đăng nhập cổng thuế ở local máy người dùng
         try {
-          localStorage.setItem('gdt_saved_tax_code', taxCode.trim());
-          localStorage.setItem('gdt_saved_password', password);
+          safeStorage.setItem('gdt_saved_tax_code', taxCode.trim());
+          safeStorage.setItem('gdt_saved_password', password);
         } catch {}
 
         const updatedConfig: GDTAccountConfig = {

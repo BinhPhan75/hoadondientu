@@ -1,4 +1,5 @@
 import { GDTInvoice, GDTAccountConfig } from '../types';
+import { safeStorage } from '../utils/safeStorage';
 
 export interface TaxpayerLookupResult {
   taxCode: string;
@@ -144,7 +145,7 @@ export async function resolveTaxpayerInfo(
 
   // 1. Kiểm tra cache đã lưu trước đó nếu có đầy đủ tên và địa chỉ
   try {
-    const cached = localStorage.getItem(cacheKey);
+    const cached = safeStorage.getItem(cacheKey);
     if (cached) {
       const parsed = JSON.parse(cached);
       if (parsed.name && parsed.address && !parsed.name.startsWith('DOANH NGHIỆP NỘP THUẾ')) {
@@ -164,7 +165,7 @@ export async function resolveTaxpayerInfo(
         source: 'invoice'
       };
       try {
-        localStorage.setItem(cacheKey, JSON.stringify(result));
+        safeStorage.setItem(cacheKey, JSON.stringify(result));
       } catch {}
       return result;
     }
@@ -184,7 +185,7 @@ export async function resolveTaxpayerInfo(
       source: 'registry'
     };
     try {
-      localStorage.setItem(cacheKey, JSON.stringify(result));
+      safeStorage.setItem(cacheKey, JSON.stringify(result));
     } catch {}
     return result;
   }

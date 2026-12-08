@@ -282,7 +282,7 @@ body {
   body:has(#vat-declaration-print) .app-console-dock,
   body:has(#vat-declaration-print) aside,
   body:has(#vat-declaration-print) header,
-  body:has(#vat-declaration-print) .print\\:hidden {
+  body:has(#vat-declaration-print) .print\:hidden {
     display: none !important;
   }
   body:has(#vat-declaration-print) .vat-declaration-scroll {

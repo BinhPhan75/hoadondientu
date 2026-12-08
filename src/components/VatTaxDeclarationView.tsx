@@ -21,6 +21,7 @@ import { GDTAccountConfig, GDTInvoice, FilterParams } from '../types';
 import { exportInvoicesToExcel } from '../utils/excelExporter';
 import { resolveTaxpayerInfo } from '../services/taxpayerLookupService';
 import { useNotification } from '../context/NotificationContext';
+import { safeStorage } from '../utils/safeStorage';
 
 interface VatTaxDeclarationViewProps {
   onOpenConfig: () => void;
@@ -91,9 +92,9 @@ export const VatTaxDeclarationView: React.FC<VatTaxDeclarationViewProps> = ({
         }
 
         try {
-          const savedConfig = localStorage.getItem('gdt_account_config');
+          const savedConfig = safeStorage.getItem('gdt_account_config');
           const parsed = savedConfig ? JSON.parse(savedConfig) : {};
-          localStorage.setItem('gdt_account_config', JSON.stringify({
+          safeStorage.setItem('gdt_account_config', JSON.stringify({
             ...parsed,
             taxCode: rawMst,
             taxpayerName: newName,
@@ -148,9 +149,9 @@ export const VatTaxDeclarationView: React.FC<VatTaxDeclarationViewProps> = ({
     }
 
     try {
-      const savedConfig = localStorage.getItem('gdt_account_config');
+      const savedConfig = safeStorage.getItem('gdt_account_config');
       const parsed = savedConfig ? JSON.parse(savedConfig) : {};
-      localStorage.setItem('gdt_account_config', JSON.stringify({
+      safeStorage.setItem('gdt_account_config', JSON.stringify({
         ...parsed,
         taxpayerName: updated.taxpayerName,
         address: updated.address
