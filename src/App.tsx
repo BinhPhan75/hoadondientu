@@ -2223,11 +2223,6 @@ export default function App() {
               </span>
             </button>
           </div>
-
-          <div className="hidden lg:flex items-center gap-2 text-xs text-slate-500">
-            <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-            <span>Hệ thống Kế toán Thuế CQT</span>
-          </div>
         </div>}
 
         {/* Nội dung tương ứng theo Tab */}
@@ -2322,18 +2317,20 @@ export default function App() {
           </>
         )}
 
-        {/* Live Bottom Console Dock */}
-        <div className="app-console-dock print:hidden">
-        <ConsoleDock
-          logs={consoleLogs}
-          isRunning={isRefreshing}
-          onClearLogs={() => setConsoleLogs([])}
-          onRunCrawler={handleRunCrawler}
-          taxCode={account.taxCode}
-          isCollapsed={isConsoleCollapsed}
-          onToggleCollapse={handleToggleConsole}
-        />
-        </div>
+        {/* Live Bottom Console Dock (Chỉ hiển thị tại Bảng kê mua vào / bán ra khi tra cứu) */}
+        {activeReportTab !== 'declaration' && activeReportTab !== 'risk' && (
+          <div className="app-console-dock print:hidden">
+            <ConsoleDock
+              logs={consoleLogs}
+              isRunning={isRefreshing}
+              onClearLogs={() => setConsoleLogs([])}
+              onRunCrawler={handleRunCrawler}
+              taxCode={account.taxCode}
+              isCollapsed={isConsoleCollapsed}
+              onToggleCollapse={handleToggleConsole}
+            />
+          </div>
+        )}
       </div>
 
       {/* 3. Modals */}

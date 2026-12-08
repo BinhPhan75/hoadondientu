@@ -64,7 +64,7 @@ export const InvoiceRiskView: React.FC<InvoiceRiskViewProps> = ({
   const [activeFilter, setActiveFilter] = useState<RiskTabFilter>('flagged');
   const [searchTerm, setSearchTerm] = useState('');
   const [showWatchlistPanel, setShowWatchlistPanel] = useState(false);
-  const [showAnalyticsPanel, setShowAnalyticsPanel] = useState(true);
+  const [showAnalyticsPanel, setShowAnalyticsPanel] = useState(false);
 
   // Watchlist form states
   const [newMst, setNewMst] = useState('');
@@ -310,33 +310,31 @@ export const InvoiceRiskView: React.FC<InvoiceRiskViewProps> = ({
           : 'An toàn';
 
   return (
-    <div className="flex-1 flex flex-col overflow-y-auto bg-slate-50 px-4 sm:px-6 py-4 space-y-4">
+    <div className="flex-1 flex flex-col bg-slate-50 px-3 sm:px-5 py-2.5 space-y-2 overflow-y-auto no-scrollbar">
       {/* Top Action & Title Strip */}
-      <div className="bg-white border border-slate-200 rounded-lg p-4 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <ShieldAlert className="w-5 h-5 text-rose-600 shrink-0" />
-            <h2 className="text-sm font-bold text-slate-900">
-              Cảnh báo sớm Hóa đơn rủi ro & Kiểm soát Hệ số K
-            </h2>
-          </div>
-          <p className="text-xs text-slate-500 mt-1">
-            Tự động đối chiếu hóa đơn với Danh sách DN rủi ro, trạng thái hoạt động MST thực tế, Hệ số K đầu vào/đầu ra và quy định thanh toán không dùng tiền mặt.
-          </p>
+      <div className="bg-white border border-slate-200 rounded-lg py-2 px-3.5 flex flex-wrap items-center justify-between gap-2 shrink-0 shadow-2xs">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0" />
+          <h2 className="text-xs sm:text-sm font-bold text-slate-900 truncate">
+            Cảnh báo sớm Hóa đơn rủi ro &amp; Kiểm soát Hệ số K
+          </h2>
+          <span className="hidden xl:inline text-[11px] text-slate-400 border-l border-slate-200 pl-2.5 truncate">
+            Tự động đối chiếu DN rủi ro, MST thực tế, Hệ số K và quy định TM ≥ 5tr
+          </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => handleCheckPartnerTaxCodes()}
             disabled={isCheckingMst || riskSummary.allPartnerTaxCodes.length === 0}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-400 text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-400 text-white rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
             title="Đối chiếu tình trạng đang hoạt động / ngừng hoạt động của toàn bộ MST đối tác"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isCheckingMst ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-3 h-3 ${isCheckingMst ? 'animate-spin' : ''}`} />
             <span>
               {isCheckingMst
-                ? `Đang kiểm tra ${checkProgress.done}/${checkProgress.total} MST...`
+                ? `Đang kiểm tra ${checkProgress.done}/${checkProgress.total}...`
                 : `Kiểm tra MST đối tác (${riskSummary.allPartnerTaxCodes.length})`}
             </span>
           </button>
@@ -344,13 +342,13 @@ export const InvoiceRiskView: React.FC<InvoiceRiskViewProps> = ({
           <button
             type="button"
             onClick={() => setShowWatchlistPanel(prev => !prev)}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
               showWatchlistPanel
                 ? 'bg-slate-900 text-white border-slate-900'
                 : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
             }`}
           >
-            <Building2 className="w-3.5 h-3.5" />
+            <Building2 className="w-3 h-3" />
             <span>Danh sách DN rủi ro ({watchlist.length})</span>
           </button>
 
@@ -360,64 +358,58 @@ export const InvoiceRiskView: React.FC<InvoiceRiskViewProps> = ({
               exportRiskReportToExcel(invoices, riskSummary, watchlist, riskConfig, account.taxCode || '')
             }
             disabled={invoices.length === 0}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 text-white rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shadow-2xs"
           >
-            <FileSpreadsheet className="w-3.5 h-3.5" />
-            <span>Xuất Excel Rủi ro</span>
+            <FileSpreadsheet className="w-3 h-3" />
+            <span>Xuất Excel</span>
           </button>
         </div>
       </div>
 
       {/* 5-Tile Summary Metrics Strip */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-        <div className="bg-white border border-slate-200 rounded-lg p-3.5">
-          <div className="text-[11px] font-medium text-slate-500 uppercase tracking-wide">Tổng HĐ đã quét</div>
-          <div className="text-xl font-bold font-mono tabular-nums text-slate-900 mt-1">
-            {riskSummary.totalScanned}
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-2 shrink-0">
+        <div className="bg-white border border-slate-200 rounded-lg py-1.5 px-3 flex flex-col justify-between">
+          <div className="flex items-center justify-between text-[11px] font-medium text-slate-500 uppercase tracking-wide">
+            <span>Tổng HĐ quét</span>
+            <span className="font-bold font-mono text-slate-900 text-base tabular-nums">{riskSummary.totalScanned}</span>
           </div>
-          <div className="text-[11px] text-slate-500 mt-0.5 font-mono tabular-nums">
+          <div className="text-[11px] text-slate-500 font-mono tabular-nums truncate">
             {riskSummary.safeCount} HĐ chưa có cờ
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-lg p-3.5">
-          <div className="text-[11px] font-medium text-rose-700 uppercase tracking-wide flex items-center gap-1">
-            <ShieldAlert className="w-3.5 h-3.5" />
-            <span>Rủi ro cao</span>
+        <div className="bg-white border border-slate-200 rounded-lg py-1.5 px-3 flex flex-col justify-between">
+          <div className="flex items-center justify-between text-[11px] font-medium text-rose-700 uppercase tracking-wide">
+            <span className="flex items-center gap-1"><ShieldAlert className="w-3 h-3" /> Rủi ro cao</span>
+            <span className="font-bold font-mono text-rose-700 text-base tabular-nums">{riskSummary.highRiskCount}</span>
           </div>
-          <div className="text-xl font-bold font-mono tabular-nums text-rose-700 mt-1">
-            {riskSummary.highRiskCount}
-          </div>
-          <div className="text-[11px] text-slate-500 mt-0.5">
-            TM vượt hạn mức / DN rủi ro / Thiếu mã
+          <div className="text-[11px] text-slate-500 truncate">
+            Vượt HM / DN rủi ro / Thiếu mã
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-lg p-3.5">
-          <div className="text-[11px] font-medium text-amber-700 uppercase tracking-wide flex items-center gap-1">
-            <AlertTriangle className="w-3.5 h-3.5" />
-            <span>Cảnh báo TB & Lưu ý</span>
+        <div className="bg-white border border-slate-200 rounded-lg py-1.5 px-3 flex flex-col justify-between">
+          <div className="flex items-center justify-between text-[11px] font-medium text-amber-700 uppercase tracking-wide">
+            <span className="flex items-center gap-1"><AlertTriangle className="w-3 h-3" /> Cảnh báo TB</span>
+            <span className="font-bold font-mono text-amber-700 text-base tabular-nums">{riskSummary.mediumRiskCount + riskSummary.infoCount}</span>
           </div>
-          <div className="text-xl font-bold font-mono tabular-nums text-amber-700 mt-1">
-            {riskSummary.mediumRiskCount + riskSummary.infoCount}
-          </div>
-          <div className="text-[11px] text-slate-500 mt-0.5 font-mono tabular-nums">
+          <div className="text-[11px] text-slate-500 font-mono tabular-nums truncate">
             {riskSummary.mediumRiskCount} cảnh báo · {riskSummary.infoCount} lưu ý
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-lg p-3.5">
-          <div className="text-[11px] font-medium text-slate-600 uppercase tracking-wide">Đối chiếu MST rủi ro</div>
-          <div className="text-xl font-bold font-mono tabular-nums text-slate-900 mt-1">
-            {riskSummary.watchlistMatchCount + riskSummary.riskyMstMatchCount}
+        <div className="bg-white border border-slate-200 rounded-lg py-1.5 px-3 flex flex-col justify-between">
+          <div className="flex items-center justify-between text-[11px] font-medium text-slate-600 uppercase tracking-wide">
+            <span>MST rủi ro</span>
+            <span className="font-bold font-mono text-slate-900 text-base tabular-nums">{riskSummary.watchlistMatchCount + riskSummary.riskyMstMatchCount}</span>
           </div>
-          <div className="text-[11px] text-slate-500 mt-0.5 font-mono tabular-nums">
-            {riskSummary.watchlistMatchCount} danh sách đen · {riskSummary.riskyMstMatchCount} MST ngừng HĐ
+          <div className="text-[11px] text-slate-500 font-mono tabular-nums truncate">
+            {riskSummary.watchlistMatchCount} sổ đen · {riskSummary.riskyMstMatchCount} ngừng HĐ
           </div>
         </div>
 
         <div
-          className={`border rounded-lg p-3.5 ${
+          className={`border rounded-lg py-1.5 px-3 flex flex-col justify-between ${
             riskSummary.kStatus === 'no_input'
               ? 'bg-rose-50/70 border-rose-200'
               : riskSummary.kStatus === 'warning'
@@ -425,24 +417,24 @@ export const InvoiceRiskView: React.FC<InvoiceRiskViewProps> = ({
                 : 'bg-white border-slate-200'
           }`}
         >
-          <div className="flex items-center justify-between gap-1">
-            <span className="text-[11px] font-medium text-slate-600 uppercase tracking-wide">Hệ số K kỳ</span>
-            <span
-              className={`text-[10px] font-semibold px-1.5 py-0.5 rounded ${
-                riskSummary.kStatus === 'no_input'
-                  ? 'bg-rose-100 text-rose-800'
-                  : riskSummary.kStatus === 'warning'
-                    ? 'bg-amber-100 text-amber-800'
-                    : 'bg-emerald-100 text-emerald-800'
-              }`}
-            >
-              {kBadgeText}
-            </span>
+          <div className="flex items-center justify-between gap-1 text-[11px] font-medium text-slate-600 uppercase tracking-wide">
+            <span>Hệ số K kỳ</span>
+            <div className="flex items-center gap-1.5">
+              <span className="font-bold font-mono text-slate-900 text-base tabular-nums">{kDisplay}</span>
+              <span
+                className={`text-[9px] font-semibold px-1 py-0.2 rounded ${
+                  riskSummary.kStatus === 'no_input'
+                    ? 'bg-rose-100 text-rose-800'
+                    : riskSummary.kStatus === 'warning'
+                      ? 'bg-amber-100 text-amber-800'
+                      : 'bg-emerald-100 text-emerald-800'
+                }`}
+              >
+                {kBadgeText}
+              </span>
+            </div>
           </div>
-          <div className="text-xl font-bold font-mono tabular-nums text-slate-900 mt-1">
-            {kDisplay}
-          </div>
-          <div className="text-[11px] text-slate-500 mt-0.5 truncate" title="K = Bán ra / (Mua vào + Tồn đầu kỳ)">
+          <div className="text-[11px] text-slate-500 truncate" title="K = Bán ra / (Mua vào + Tồn đầu kỳ)">
             Ngưỡng K &gt; {riskConfig.kThreshold}
           </div>
         </div>
@@ -616,16 +608,16 @@ export const InvoiceRiskView: React.FC<InvoiceRiskViewProps> = ({
       )}
 
       {/* K-Coefficient Parameter Controls & Monthly/Supplier Breakdown */}
-      <div className="bg-white border border-slate-200 rounded-lg p-3.5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-4 text-xs">
-            <div className="flex items-center gap-1.5 font-semibold text-slate-700">
+      <div className="bg-white border border-slate-200 rounded-lg py-1.5 px-3 text-xs shrink-0 shadow-2xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            <div className="flex items-center gap-1.5 font-bold text-slate-700 text-[11px] uppercase tracking-wide">
               <SlidersHorizontal className="w-3.5 h-3.5 text-slate-500" />
-              <span>Tham số phân tích Hệ số K & Tiền mặt:</span>
+              <span>Tham số Hệ số K &amp; TM:</span>
             </div>
 
-            <label className="flex items-center gap-1.5 text-slate-600">
-              <span>Tồn kho đầu kỳ (đ):</span>
+            <label className="flex items-center gap-1 text-slate-600">
+              <span>Tồn đầu kỳ:</span>
               <input
                 type="number"
                 min={0}
@@ -637,11 +629,11 @@ export const InvoiceRiskView: React.FC<InvoiceRiskViewProps> = ({
                     openingInventory: Math.max(0, Number(e.target.value) || 0)
                   })
                 }
-                className="w-36 px-2 py-1 font-mono tabular-nums text-xs border border-slate-200 rounded focus:outline-hidden focus:border-blue-500"
+                className="w-24 px-1.5 py-0.5 font-mono tabular-nums text-xs border border-slate-200 rounded focus:outline-hidden focus:border-blue-500"
               />
             </label>
 
-            <label className="flex items-center gap-1.5 text-slate-600">
+            <label className="flex items-center gap-1 text-slate-600">
               <span>Ngưỡng K:</span>
               <input
                 type="number"
@@ -655,7 +647,7 @@ export const InvoiceRiskView: React.FC<InvoiceRiskViewProps> = ({
                     kThreshold: Math.max(0.5, Number(e.target.value) || 1.2)
                   })
                 }
-                className="w-20 px-2 py-1 font-mono tabular-nums text-xs border border-slate-200 rounded focus:outline-hidden focus:border-blue-500"
+                className="w-16 px-1.5 py-0.5 font-mono tabular-nums text-xs border border-slate-200 rounded focus:outline-hidden focus:border-blue-500"
               />
             </label>
 
@@ -669,7 +661,7 @@ export const InvoiceRiskView: React.FC<InvoiceRiskViewProps> = ({
                     applyVat5mRule2025: e.target.checked
                   })
                 }
-                className="rounded border-slate-300 text-blue-600"
+                className="rounded border-slate-300 text-blue-600 w-3.5 h-3.5"
               />
               <span title="Áp dụng ngưỡng thanh toán không dùng tiền mặt từ 05 triệu đồng (đã gồm GTGT) cho cả khấu trừ GTGT (Luật 48/2024/QH15, NĐ 181/2025, NĐ 144/2026) và chi phí được trừ TNDN (Luật 67/2025/QH15, NĐ 320/2025, TT 20/2026)">
                 Kiểm soát TM ≥ 5tr từ 01/07/2025 (GTGT 48/2024 &amp; TNDN 67/2025)
@@ -682,7 +674,7 @@ export const InvoiceRiskView: React.FC<InvoiceRiskViewProps> = ({
             onClick={() => setShowAnalyticsPanel(prev => !prev)}
             className="text-xs font-medium text-blue-600 hover:text-blue-800 cursor-pointer whitespace-nowrap"
           >
-            {showAnalyticsPanel ? 'Thu gọn bảng Hệ số K & NCC' : 'Mở rộng bảng Hệ số K & NCC'}
+            {showAnalyticsPanel ? 'Thu gọn bảng K & NCC' : 'Mở rộng bảng K & NCC'}
           </button>
         </div>
 
@@ -793,9 +785,9 @@ export const InvoiceRiskView: React.FC<InvoiceRiskViewProps> = ({
       </div>
 
       {/* Flagged Invoices Filter & Table */}
-      <div className="bg-white border border-slate-200 rounded-lg overflow-hidden flex flex-col">
-        <div className="px-4 py-2.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70">
-          <div className="flex items-center gap-1.5 flex-wrap">
+      <div className="bg-white border border-slate-200 rounded-lg overflow-hidden flex flex-col flex-1 min-h-0 shadow-2xs">
+        <div className="px-3 py-1.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70 shrink-0">
+          <div className="flex items-center gap-1 flex-wrap">
             {(
               [
                 { id: 'flagged', label: `Có cảnh báo (${riskSummary.highRiskCount + riskSummary.mediumRiskCount + riskSummary.infoCount})` },
@@ -811,7 +803,7 @@ export const InvoiceRiskView: React.FC<InvoiceRiskViewProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveFilter(tab.id)}
-                className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`px-2 py-0.5 rounded text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   activeFilter === tab.id
                     ? 'bg-slate-900 text-white'
                     : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
@@ -822,36 +814,36 @@ export const InvoiceRiskView: React.FC<InvoiceRiskViewProps> = ({
             ))}
           </div>
 
-          <div className="relative w-full sm:w-72">
+          <div className="relative w-full sm:w-64">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={searchTerm}
               onChange={e => setSearchTerm(e.target.value)}
-              placeholder="Lọc số HĐ, MST, tên đối tác, cờ rủi ro..."
-              className="w-full pl-8 pr-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-md focus:outline-hidden focus:border-blue-500"
+              placeholder="Lọc số HĐ, MST, tên đối tác..."
+              className="w-full pl-8 pr-2.5 py-1 text-xs bg-white border border-slate-200 rounded-md focus:outline-hidden focus:border-blue-500"
             />
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto flex-1 overflow-y-auto no-scrollbar">
           <table className="w-full text-xs text-left border-collapse">
-            <thead className="bg-slate-50 text-[11px] text-slate-600 border-b border-slate-200">
+            <thead className="bg-slate-50 text-[11px] text-slate-600 border-b border-slate-200 sticky top-0 z-10">
               <tr>
-                <th className="px-3 py-2 font-semibold w-20">Loại</th>
-                <th className="px-3 py-2 font-semibold w-36">Số HĐ / Ngày</th>
-                <th className="px-3 py-2 font-semibold min-w-[230px]">Đối tác & MST</th>
-                <th className="px-3 py-2 font-semibold text-right w-36">Giá trị / Thanh toán</th>
-                <th className="px-3 py-2 font-semibold text-center w-28">Mức độ</th>
-                <th className="px-3 py-2 font-semibold min-w-[300px]">Chi tiết cảnh báo sớm</th>
-                <th className="px-3 py-2 font-semibold text-center w-28">Thao tác</th>
+                <th className="px-3 py-1.5 font-semibold w-20">Loại</th>
+                <th className="px-3 py-1.5 font-semibold w-36">Số HĐ / Ngày</th>
+                <th className="px-3 py-1.5 font-semibold min-w-[220px]">Đối tác &amp; MST</th>
+                <th className="px-3 py-1.5 font-semibold text-right w-36">Giá trị / Thanh toán</th>
+                <th className="px-3 py-1.5 font-semibold text-center w-28">Mức độ</th>
+                <th className="px-3 py-1.5 font-semibold min-w-[280px]">Chi tiết cảnh báo sớm</th>
+                <th className="px-3 py-1.5 font-semibold text-center w-24">Thao tác</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {invoices.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-12 text-center text-slate-500">
-                    <div className="max-w-md mx-auto space-y-2.5">
+                  <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
+                    <div className="max-w-md mx-auto space-y-2">
                       <p className="font-semibold text-slate-800">Chưa có dữ liệu hóa đơn để phân tích rủi ro</p>
                       <p className="text-xs text-slate-500">
                         Hãy tải hóa đơn mua vào / bán ra từ Cổng Tổng cục Thuế hoặc nhập XML để hệ thống tự động đối chiếu Hệ số K, DN rủi ro và dấu hiệu bất thường.
@@ -860,9 +852,9 @@ export const InvoiceRiskView: React.FC<InvoiceRiskViewProps> = ({
                         <button
                           type="button"
                           onClick={onQuickSyncPeriod}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold cursor-pointer"
+                          className="inline-flex items-center gap-1.5 px-3 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded text-xs font-semibold cursor-pointer"
                         >
-                          <Search className="w-3.5 h-3.5" />
+                          <Search className="w-3 h-3" />
                           <span>Tra cứu dữ liệu ngay</span>
                         </button>
                       )}
@@ -871,7 +863,7 @@ export const InvoiceRiskView: React.FC<InvoiceRiskViewProps> = ({
                 </tr>
               ) : filteredRows.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-10 text-center text-slate-500">
+                  <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
                     Không có hóa đơn nào khớp với bộ lọc cảnh báo hiện tại.
                   </td>
                 </tr>
@@ -893,7 +885,7 @@ export const InvoiceRiskView: React.FC<InvoiceRiskViewProps> = ({
                       onClick={() => onViewInvoice(invoice)}
                       className="hover:bg-slate-50 cursor-pointer align-top"
                     >
-                      <td className="px-3 py-2.5">
+                      <td className="px-3 py-1.5">
                         <span
                           className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold ${
                             invoice.loaiHdon === 'sold'
@@ -905,22 +897,22 @@ export const InvoiceRiskView: React.FC<InvoiceRiskViewProps> = ({
                         </span>
                       </td>
 
-                      <td className="px-3 py-2.5 font-mono">
-                        <div className="font-semibold text-slate-900">
+                      <td className="px-3 py-1.5 font-mono">
+                        <div className="font-semibold text-slate-900 leading-tight">
                           {invoice.khhdon} · {invoice.shdon}
                         </div>
-                        <div className="text-[11px] text-slate-500 mt-0.5">{formatDate(invoice.tdlap)}</div>
+                        <div className="text-[11px] text-slate-500">{formatDate(invoice.tdlap)}</div>
                       </td>
 
-                      <td className="px-3 py-2.5">
-                        <div className="font-medium text-slate-900 max-w-[260px] truncate" title={partnerName}>
+                      <td className="px-3 py-1.5">
+                        <div className="font-medium text-slate-900 max-w-[260px] truncate leading-tight" title={partnerName}>
                           {partnerName}
                         </div>
-                        <div className="flex items-center gap-1.5 mt-0.5 text-[11px] font-mono text-slate-600 flex-wrap">
+                        <div className="flex items-center gap-1.5 text-[11px] font-mono text-slate-600 flex-wrap">
                           <span>MST: {partnerMst || '---'}</span>
                           {isPersonalIdTaxCode(partnerMst) && (
                             <span
-                              className="font-sans text-[10px] px-1.5 py-0.2 rounded font-medium bg-indigo-50 text-indigo-700"
+                              className="font-sans text-[10px] px-1 py-0.2 rounded font-medium bg-indigo-50 text-indigo-700"
                               title="Số định danh cá nhân (CCCD 12 số) dùng làm MST hộ/cá nhân kinh doanh theo Thông tư 86/2024/TT-BTC"
                             >
                               CCCD · TT 86/2024
@@ -928,7 +920,7 @@ export const InvoiceRiskView: React.FC<InvoiceRiskViewProps> = ({
                           )}
                           {mstStatus && (
                             <span
-                              className={`font-sans text-[10px] px-1.5 py-0.2 rounded font-medium ${
+                              className={`font-sans text-[10px] px-1 py-0.2 rounded font-medium ${
                                 mstStatus.category === 'risky'
                                   ? 'bg-rose-100 text-rose-800'
                                   : mstStatus.category === 'active'
@@ -949,45 +941,45 @@ export const InvoiceRiskView: React.FC<InvoiceRiskViewProps> = ({
                         </div>
                       </td>
 
-                      <td className="px-3 py-2.5 text-right font-mono tabular-nums">
-                        <div className="font-bold text-slate-900">{formatMoney(invoice.tgtttbso)}</div>
-                        <div className="text-[11px] text-slate-500 mt-0.5">
+                      <td className="px-3 py-1.5 text-right font-mono tabular-nums">
+                        <div className="font-bold text-slate-900 leading-tight">{formatMoney(invoice.tgtttbso)}</div>
+                        <div className="text-[11px] text-slate-500">
                           HTTT: <strong className="text-slate-700">{invoice.htttoan || '---'}</strong>
                         </div>
                       </td>
 
-                      <td className="px-3 py-2.5 text-center">
+                      <td className="px-3 py-1.5 text-center">
                         {assessment.level === 'high' ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-100 text-rose-800 text-[11px] font-bold whitespace-nowrap">
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 text-[11px] font-bold whitespace-nowrap">
                             <ShieldAlert className="w-3 h-3 shrink-0" />
                             <span>Rủi ro cao</span>
                           </span>
                         ) : assessment.level === 'medium' ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-100 text-amber-800 text-[11px] font-bold whitespace-nowrap">
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[11px] font-bold whitespace-nowrap">
                             <AlertTriangle className="w-3 h-3 shrink-0" />
                             <span>Cảnh báo TB</span>
                           </span>
                         ) : assessment.level === 'info' ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-50 text-blue-700 text-[11px] font-semibold whitespace-nowrap">
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 text-[11px] font-semibold whitespace-nowrap">
                             <Info className="w-3 h-3 shrink-0" />
                             <span>Lưu ý</span>
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[11px] font-semibold whitespace-nowrap">
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[11px] font-semibold whitespace-nowrap">
                             <CheckCircle2 className="w-3 h-3 shrink-0" />
                             <span>An toàn</span>
                           </span>
                         )}
                       </td>
 
-                      <td className="px-3 py-2.5">
+                      <td className="px-3 py-1.5">
                         {assessment.flags.length === 0 ? (
                           <span className="text-slate-400 italic">Không phát hiện dấu hiệu rủi ro</span>
                         ) : (
-                          <ul className="space-y-1.5">
+                          <ul className="space-y-0.5">
                             {assessment.flags.map(flag => (
-                              <li key={flag.code} className="text-[11px] leading-snug">
-                                <div className="font-semibold text-slate-900 flex items-center gap-1.5 flex-wrap">
+                              <li key={flag.code} className="text-[11px] leading-tight">
+                                <div className="font-semibold text-slate-900 flex items-center gap-1 flex-wrap">
                                   <span
                                     className={
                                       flag.severity === 'high'
@@ -1000,24 +992,26 @@ export const InvoiceRiskView: React.FC<InvoiceRiskViewProps> = ({
                                     • {flag.title}
                                   </span>
                                   {flag.legalBasis && (
-                                    <span className="text-[10px] font-normal text-slate-500">
+                                    <span className="text-[10px] font-normal text-slate-400">
                                       ({flag.legalBasis})
                                     </span>
                                   )}
                                 </div>
-                                <p className="text-slate-600 mt-0.5">{flag.detail}</p>
+                                <p className="text-slate-600 line-clamp-2" title={flag.detail}>
+                                  {flag.detail}
+                                </p>
                               </li>
                             ))}
                           </ul>
                         )}
                       </td>
 
-                      <td className="px-3 py-2.5 text-center" onClick={e => e.stopPropagation()}>
+                      <td className="px-3 py-1.5 text-center" onClick={e => e.stopPropagation()}>
                         <div className="flex items-center justify-center gap-1">
                           <button
                             type="button"
                             onClick={() => onViewInvoice(invoice)}
-                            className="p-1.5 text-slate-600 hover:text-blue-600 hover:bg-blue-50 rounded border border-slate-200 cursor-pointer"
+                            className="p-1 text-slate-600 hover:text-blue-600 hover:bg-blue-50 rounded border border-slate-200 cursor-pointer"
                             title="Mở xem chi tiết hóa đơn"
                           >
                             <Eye className="w-3.5 h-3.5" />
@@ -1027,7 +1021,7 @@ export const InvoiceRiskView: React.FC<InvoiceRiskViewProps> = ({
                               type="button"
                               onClick={() => handleCheckSingleMst(partnerMst)}
                               disabled={singleCheckingMst === partnerMst}
-                              className="p-1.5 text-slate-600 hover:text-emerald-700 hover:bg-emerald-50 rounded border border-slate-200 cursor-pointer disabled:opacity-50"
+                              className="p-1 text-slate-600 hover:text-emerald-700 hover:bg-emerald-50 rounded border border-slate-200 cursor-pointer disabled:opacity-50"
                               title={`Kiểm tra tình trạng hoạt động MST ${partnerMst}`}
                             >
                               <RefreshCw
