@@ -34,6 +34,7 @@ import { LoginScreen } from './components/LoginScreen';
 import { UserManagementModal } from './components/UserManagementModal';
 import { VatTaxDeclarationView } from './components/VatTaxDeclarationView';
 import { InvoiceRiskView } from './components/InvoiceRiskView';
+import { resolveTaxpayerInfo } from './services/taxpayerLookupService';
 import {
   analyzeInvoicesRisk,
   loadRiskConfig,
@@ -210,6 +211,45 @@ export default function App() {
       }
     }
   }, [filters.invoiceType]);
+
+  // Tự động đối soát và điền Tên doanh nghiệp & Địa chỉ trụ sở theo MST từ HĐ hoặc CSDL doanh nghiệp
+  const taxpayerAutoSyncedRef = React.useRef<string>('');
+  useEffect(() => {
+    const rawMst = account.taxCode?.trim().replace(/\s+/g, '');
+    if (!rawMst) return;
+
+    const isNameMissing = !account.taxpayerName?.trim() || account.taxpayerName.trim().startsWith('DOANH NGHIỆP NỘP THUẾ');
+    const isAddressMissing = !account.address?.trim() || account.address === 'Đăng ký tại Tổng cục Thuế' || account.address === 'Đăng ký tại Tổng cục Thuế Việt Nam';
+
+    if (isNameMissing || isAddressMissing) {
+      const syncKey = `${rawMst}_${invoices.length}`;
+      if (taxpayerAutoSyncedRef.current !== syncKey) {
+        taxpayerAutoSyncedRef.current = syncKey;
+        resolveTaxpayerInfo(rawMst, invoices).then(res => {
+          if (res.name || res.address) {
+            setAccount(prev => {
+              if (prev.taxCode?.trim().replace(/\s+/g, '') !== rawMst) return prev;
+              const updated: GDTAccountConfig = {
+                ...prev,
+                taxpayerName: res.name || prev.taxpayerName,
+                address: res.address || prev.address
+              };
+              try {
+                const savedConfig = localStorage.getItem('gdt_account_config');
+                const parsed = savedConfig ? JSON.parse(savedConfig) : {};
+                localStorage.setItem('gdt_account_config', JSON.stringify({
+                  ...parsed,
+                  taxpayerName: updated.taxpayerName,
+                  address: updated.address
+                }));
+              } catch {}
+              return updated;
+            });
+          }
+        }).catch(() => {});
+      }
+    }
+  }, [account.taxCode, account.taxpayerName, account.address, invoices]);
 
   // Modals Visibility State
   const [isConfigModalOpen, setIsConfigModalOpen] = useState(false);
@@ -2195,6 +2235,7 @@ export default function App() {
             onSwitchToSold={() => {
               selectReportTab('sold');
             }}
+            onUpdateAccount={setAccount}
           />
         ) : activeReportTab === 'risk' ? (
           <InvoiceRiskView

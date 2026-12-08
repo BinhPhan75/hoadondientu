@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { 
   FileText, 
   Download, 
@@ -10,10 +10,17 @@ import {
   AlertCircle,
   Building2,
   Calendar,
-  FileSpreadsheet
+  FileSpreadsheet,
+  RefreshCw,
+  Edit3,
+  Check,
+  X,
+  Sparkles
 } from 'lucide-react';
 import { GDTAccountConfig, GDTInvoice, FilterParams } from '../types';
 import { exportInvoicesToExcel } from '../utils/excelExporter';
+import { resolveTaxpayerInfo } from '../services/taxpayerLookupService';
+import { useNotification } from '../context/NotificationContext';
 
 interface VatTaxDeclarationViewProps {
   onOpenConfig: () => void;
@@ -22,6 +29,7 @@ interface VatTaxDeclarationViewProps {
   filters: FilterParams;
   onSwitchToPurchase: () => void;
   onSwitchToSold: () => void;
+  onUpdateAccount?: (account: GDTAccountConfig) => void;
 }
 
 export const VatTaxDeclarationView: React.FC<VatTaxDeclarationViewProps> = ({
@@ -30,8 +38,10 @@ export const VatTaxDeclarationView: React.FC<VatTaxDeclarationViewProps> = ({
   account,
   filters,
   onSwitchToPurchase,
-  onSwitchToSold
+  onSwitchToSold,
+  onUpdateAccount
 }) => {
+  const { toast } = useNotification();
   // Chỉ tiêu [22]: Thuế GTGT còn được khấu trừ kỳ trước chuyển sang (người dùng có thể chỉnh sửa nếu có số dư)
   const [indicator22, setIndicator22] = useState<number>(0);
   // Chỉ tiêu [21]: Không phát sinh hoạt động mua bán trong kỳ
@@ -41,6 +51,115 @@ export const VatTaxDeclarationView: React.FC<VatTaxDeclarationViewProps> = ({
   const [indicator38, setIndicator38] = useState<number>(0);
   const [indicator39, setIndicator39] = useState<number>(0);
   const [indicator42, setIndicator42] = useState<number>(0);
+
+  // Trạng thái tự động lấy Tên và Địa chỉ người nộp thuế theo MST
+  const [isFetchingTaxpayer, setIsFetchingTaxpayer] = useState(false);
+  const [isEditingTaxpayer, setIsEditingTaxpayer] = useState(false);
+  const [editTaxpayerName, setEditTaxpayerName] = useState('');
+  const [editAddress, setEditAddress] = useState('');
+  const autoFetchedMstRef = useRef<string>('');
+
+  const isNameMissing = !account.taxpayerName?.trim() || account.taxpayerName.trim().startsWith('DOANH NGHIỆP NỘP THUẾ');
+  const isAddressMissing = !account.address?.trim() || account.address === 'Đăng ký tại Tổng cục Thuế' || account.address === 'Đăng ký tại Tổng cục Thuế Việt Nam';
+
+  // Hàm tự động lấy tên và địa chỉ dựa vào MST từ hóa đơn hoặc CSDL doanh nghiệp công khai
+  const handleAutoFetchTaxpayer = async (forceManual = false) => {
+    const rawMst = account.taxCode?.trim().replace(/\s+/g, '');
+    if (!rawMst) {
+      if (forceManual) {
+        toast.warning('Vui lòng nhập Mã số thuế trước khi tra cứu.', 'Chưa có MST');
+      }
+      return;
+    }
+
+    setIsFetchingTaxpayer(true);
+    try {
+      const result = await resolveTaxpayerInfo(rawMst, invoices);
+      if (result.name || result.address) {
+        const newName = result.name || account.taxpayerName || '';
+        const newAddress = result.address || account.address || '';
+
+        const updated: GDTAccountConfig = {
+          ...account,
+          taxCode: rawMst,
+          taxpayerName: newName,
+          address: newAddress
+        };
+
+        if (onUpdateAccount) {
+          onUpdateAccount(updated);
+        }
+
+        try {
+          const savedConfig = localStorage.getItem('gdt_account_config');
+          const parsed = savedConfig ? JSON.parse(savedConfig) : {};
+          localStorage.setItem('gdt_account_config', JSON.stringify({
+            ...parsed,
+            taxCode: rawMst,
+            taxpayerName: newName,
+            address: newAddress
+          }));
+        } catch {}
+
+        if (forceManual) {
+          const sourceText = result.source === 'invoice' ? 'từ hóa đơn GDT' : 'từ CSDL doanh nghiệp';
+          toast.success(`Đã tự động lấy tên và địa chỉ ${sourceText}.`, 'Cập nhật thành công');
+        }
+      } else if (forceManual) {
+        toast.warning('Không tìm thấy thông tin công ty trên CSDL. Bạn có thể nhấn Chỉnh sửa để nhập.', 'Không tìm thấy');
+      }
+    } catch (err: any) {
+      if (forceManual) {
+        toast.error('Lỗi khi tra cứu thông tin NNT: ' + err.message, 'Lỗi tra cứu');
+      }
+    } finally {
+      setIsFetchingTaxpayer(false);
+    }
+  };
+
+  // Tự động kiểm tra và điền thông tin NNT ngay khi mở tờ khai nếu thông tin đang trống
+  useEffect(() => {
+    const currentMst = account.taxCode?.trim().replace(/\s+/g, '');
+    if (currentMst && (isNameMissing || isAddressMissing)) {
+      if (autoFetchedMstRef.current !== currentMst) {
+        autoFetchedMstRef.current = currentMst;
+        handleAutoFetchTaxpayer(false);
+      }
+    }
+  }, [account.taxCode, account.taxpayerName, account.address, invoices]);
+
+  const handleStartEdit = () => {
+    setEditTaxpayerName(isNameMissing ? '' : (account.taxpayerName || ''));
+    setEditAddress(isAddressMissing ? '' : (account.address || ''));
+    setIsEditingTaxpayer(true);
+  };
+
+  const handleSaveEdit = () => {
+    const newName = editTaxpayerName.trim();
+    const newAddr = editAddress.trim();
+    const updated: GDTAccountConfig = {
+      ...account,
+      taxpayerName: newName || account.taxpayerName,
+      address: newAddr || account.address
+    };
+
+    if (onUpdateAccount) {
+      onUpdateAccount(updated);
+    }
+
+    try {
+      const savedConfig = localStorage.getItem('gdt_account_config');
+      const parsed = savedConfig ? JSON.parse(savedConfig) : {};
+      localStorage.setItem('gdt_account_config', JSON.stringify({
+        ...parsed,
+        taxpayerName: updated.taxpayerName,
+        address: updated.address
+      }));
+    } catch {}
+
+    setIsEditingTaxpayer(false);
+    toast.success('Đã lưu thông tin người nộp thuế.', 'Đã lưu');
+  };
 
   // Phân loại hóa đơn mua vào & bán ra hợp lệ (loại trừ hóa đơn bị hủy - tthdon === 4)
   const activeInvoices = useMemo(() => {
@@ -378,30 +497,145 @@ export const VatTaxDeclarationView: React.FC<VatTaxDeclarationViewProps> = ({
           </div>
         </div>
 
-        {/* Taxpayer Information */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-2 py-4 border-b border-slate-200 text-xs">
-          <div>
-            <span className="text-slate-500">Tên người nộp thuế:</span>{' '}
-            {account.taxpayerName?.trim() && !account.taxpayerName.trim().startsWith('DOANH NGHIỆP NỘP THUẾ') ? (
-              <strong className="font-semibold text-slate-900 uppercase">{account.taxpayerName.trim()}</strong>
-            ) : (
-              <button type="button" onClick={onOpenConfig} aria-haspopup="dialog"
-                className="font-semibold text-blue-700 underline underline-offset-2 hover:text-blue-900 print:hidden">
-                Nhập tên doanh nghiệp
-              </button>
-            )}
+        {/* Inline Edit Taxpayer Info Mode */}
+        {isEditingTaxpayer && (
+          <div className="py-3 px-4 my-3 bg-blue-50/70 border border-blue-200 rounded-xl text-xs space-y-3 print:hidden">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-blue-900 uppercase tracking-wide flex items-center gap-1.5">
+                <Edit3 className="w-3.5 h-3.5 text-blue-700" />
+                Chỉnh sửa thông tin người nộp thuế trên tờ khai
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsEditingTaxpayer(false)}
+                  className="px-2.5 py-1 text-slate-600 hover:text-slate-900 bg-white border border-slate-300 rounded font-medium hover:bg-slate-50 transition-colors flex items-center gap-1 cursor-pointer"
+                >
+                  <X className="w-3 h-3" /> Hủy
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveEdit}
+                  className="px-3 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded font-semibold transition-colors flex items-center gap-1 shadow-xs cursor-pointer"
+                >
+                  <Check className="w-3 h-3" /> Lưu thay đổi
+                </button>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Tên người nộp thuế:
+                </label>
+                <input
+                  type="text"
+                  value={editTaxpayerName}
+                  onChange={(e) => setEditTaxpayerName(e.target.value)}
+                  placeholder="Nhập tên doanh nghiệp / hộ kinh doanh..."
+                  className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded focus:border-blue-500 focus:outline-hidden font-medium text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Mã số thuế:
+                </label>
+                <div className="px-2.5 py-1.5 text-xs bg-slate-100 border border-slate-300 rounded font-mono font-bold text-slate-800">
+                  {account.taxCode || 'Chưa thiết lập'}
+                </div>
+              </div>
+              <div className="md:col-span-2">
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Địa chỉ trụ sở doanh nghiệp:
+                </label>
+                <input
+                  type="text"
+                  value={editAddress}
+                  onChange={(e) => setEditAddress(e.target.value)}
+                  placeholder="Nhập địa chỉ trụ sở theo đăng ký thuế..."
+                  className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded focus:border-blue-500 focus:outline-hidden text-slate-900"
+                />
+              </div>
+            </div>
           </div>
-          <div>
-            <span className="text-slate-500">Mã số thuế:</span>{' '}
-            <strong className="font-mono font-bold text-slate-900 text-sm">
-              {account.taxCode || '---'}
-            </strong>
-          </div>
-          <div className="md:col-span-2">
-            <span className="text-slate-500">Địa chỉ trụ sở:</span>{' '}
-            <span className="text-slate-800">
-              {account.address && account.address !== 'Đăng ký tại Tổng cục Thuế' ? account.address : 'Chưa cấu hình địa chỉ doanh nghiệp'}
-            </span>
+        )}
+
+        {/* Taxpayer Information Display */}
+        <div className={`py-4 border-b border-slate-200 text-xs ${isEditingTaxpayer ? 'hidden print:block' : ''}`}>
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-x-4 gap-y-2 items-start">
+            <div className="md:col-span-7">
+              <span className="text-slate-500">Tên người nộp thuế:</span>{' '}
+              {isFetchingTaxpayer ? (
+                <span className="inline-flex items-center gap-1.5 text-blue-700 font-medium">
+                  <RefreshCw className="w-3 h-3 animate-spin" />
+                  Đang tự động lấy theo MST...
+                </span>
+              ) : account.taxpayerName?.trim() && !account.taxpayerName.trim().startsWith('DOANH NGHIỆP NỘP THUẾ') ? (
+                <strong className="font-semibold text-slate-900 uppercase">{account.taxpayerName.trim()}</strong>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => handleAutoFetchTaxpayer(true)}
+                  className="font-medium text-blue-700 hover:text-blue-900 underline underline-offset-2 print:hidden inline-flex items-center gap-1"
+                >
+                  <Sparkles className="w-3 h-3" /> Tự động lấy tên theo MST
+                </button>
+              )}
+            </div>
+
+            <div className="md:col-span-5 flex items-center justify-between md:justify-end gap-3">
+              <div>
+                <span className="text-slate-500">Mã số thuế:</span>{' '}
+                <strong className="font-mono font-bold text-slate-900 text-sm">
+                  {account.taxCode || '---'}
+                </strong>
+              </div>
+
+              {/* Action Toolbar on Paper View (Hidden when printing) */}
+              <div className="flex items-center gap-1.5 print:hidden">
+                <button
+                  type="button"
+                  onClick={() => handleAutoFetchTaxpayer(true)}
+                  disabled={isFetchingTaxpayer || !account.taxCode?.trim()}
+                  title="Tự động tra cứu lại Tên và Địa chỉ theo MST từ hóa đơn hoặc CSDL Cổng Thuế"
+                  className="px-2 py-1 text-[11px] font-medium text-blue-700 hover:text-blue-900 bg-blue-50 hover:bg-blue-100 rounded border border-blue-200 transition-colors flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3 h-3 ${isFetchingTaxpayer ? 'animate-spin text-blue-600' : ''}`} />
+                  <span>{isFetchingTaxpayer ? 'Đang lấy...' : 'Lấy lại theo MST'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleStartEdit}
+                  title="Chỉnh sửa trực tiếp tên hoặc địa chỉ"
+                  className="px-2 py-1 text-[11px] font-medium text-slate-700 hover:text-slate-950 bg-slate-100 hover:bg-slate-200 rounded border border-slate-300 transition-colors flex items-center gap-1 cursor-pointer"
+                >
+                  <Edit3 className="w-3 h-3" />
+                  <span>Sửa</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="md:col-span-12 flex items-baseline justify-between gap-4">
+              <div>
+                <span className="text-slate-500">Địa chỉ trụ sở:</span>{' '}
+                {isFetchingTaxpayer ? (
+                  <span className="text-slate-400 italic">Đang tải...</span>
+                ) : account.address && account.address !== 'Đăng ký tại Tổng cục Thuế' && account.address !== 'Đăng ký tại Tổng cục Thuế Việt Nam' ? (
+                  <span className="text-slate-800 font-medium">{account.address}</span>
+                ) : (
+                  <span className="text-slate-400 italic">
+                    Chưa có địa chỉ trụ sở (hệ thống sẽ tự động đối soát hoặc bấm "Lấy lại theo MST" để cập nhật)
+                  </span>
+                )}
+              </div>
+
+              {/* Verified badge if official info fetched */}
+              {account.taxpayerName && !account.taxpayerName.startsWith('DOANH NGHIỆP NỘP THUẾ') && account.address && account.address !== 'Đăng ký tại Tổng cục Thuế' && (
+                <span className="hidden sm:inline-flex items-center gap-1 text-[10px] text-emerald-700 font-semibold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 print:hidden shrink-0">
+                  <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                  Tự động đồng bộ theo MST
+                </span>
+              )}
+            </div>
           </div>
         </div>
 

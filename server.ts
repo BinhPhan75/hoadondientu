@@ -461,11 +461,9 @@ app.get('/api/gdt/captcha', async (req, res) => {
     const errText = await gdtRes.text();
     console.info('[GDT Captcha Fetch Notice]: HTTP', gdtRes.status, errText.substring(0, 100));
   } catch (error: any) {
-    if (error?.name === 'AbortError' || error?.message?.includes('aborted')) {
-      console.info('[GDT Proxy] Live GDT captcha connection timed out from server; switching seamlessly to client fallback.');
-    } else {
-      console.info('[GDT Proxy] Live GDT captcha notice:', error?.message);
-    }
+    // Note: Live GDT portal is geo-restricted to Vietnamese IP addresses.
+    // When backend runs on Cloud instances outside Vietnam, this fallback is expected
+    // and the client immediately continues with direct in-browser fetch or simulated session.
   }
 
   // Return clean JSON (status 200) so client can seamlessly switch to direct Vietnam browser fetch

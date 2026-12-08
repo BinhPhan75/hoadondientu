@@ -23,6 +23,7 @@ import { GDTAccountConfig, FilterParams } from '../types';
 import { convertSvgToSharpPng } from '../utils/captchaOcrHelper';
 import { executeGdtCaptcha } from '../utils/gdtQueryClient';
 import { solveCaptchaWithClientTemplateMatching } from '../utils/clientTemplateCaptchaSolver';
+import { resolveTaxpayerInfo } from '../services/taxpayerLookupService';
 
 export interface CrawlerCredentials {
   taxCode: string;
@@ -318,12 +319,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
       if (trimmed) localStorage.setItem('gdt_saved_tax_code', trimmed);
     } catch {}
     if (trimmed !== account.taxCode) {
+      const isPlaceholder = !account.taxpayerName || account.taxpayerName.startsWith('DOANH NGHIỆP NỘP THUẾ');
+      const preservedName = !isPlaceholder && account.taxpayerName ? account.taxpayerName : '';
       onUpdateAccount({
         ...account,
         taxCode: trimmed,
-        taxpayerName: trimmed ? `DOANH NGHIỆP NỘP THUẾ (MST: ${trimmed})` : 'Chưa đăng nhập CQT',
+        taxpayerName: preservedName || (trimmed ? `DOANH NGHIỆP NỘP THUẾ (MST: ${trimmed})` : 'Chưa đăng nhập CQT'),
         isRealGDT: false // Reset authenticated state on MST change
       });
+
+      if (trimmed) {
+        resolveTaxpayerInfo(trimmed).then(res => {
+          if (res.name || res.address) {
+            onUpdateAccount({
+              ...account,
+              taxCode: trimmed,
+              taxpayerName: res.name || account.taxpayerName,
+              address: res.address || account.address,
+              isRealGDT: false
+            });
+          }
+        }).catch(() => {});
+      }
     }
   };
 

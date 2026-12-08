@@ -15,6 +15,7 @@ import {
 import { GDTAccountConfig } from '../types';
 import { convertSvgToSharpPng } from '../utils/captchaOcrHelper';
 import { executeGdtCaptcha, executeGdtLogin } from '../utils/gdtQueryClient';
+import { resolveTaxpayerInfo } from '../services/taxpayerLookupService';
 
 interface AccountConfigModalProps {
   isOpen: boolean;
@@ -81,6 +82,39 @@ export const AccountConfigModal: React.FC<AccountConfigModalProps> = ({
       setOcrNotice('Lỗi khi đọc OCR, vui lòng nhìn hình và nhập thủ công.');
     } finally {
       setIsScanningOcr(false);
+    }
+  };
+
+  const [isLookingUpTaxpayer, setIsLookingUpTaxpayer] = useState(false);
+
+  // Tự động tra cứu tên và địa chỉ doanh nghiệp theo MST
+  const handleAutoLookupTaxpayer = async (customMst?: string) => {
+    const targetMst = (customMst || taxCode || '').trim();
+    if (!targetMst) {
+      setStatusMessage({ type: 'error', text: 'Vui lòng nhập Mã số thuế trước khi tra cứu.' });
+      return;
+    }
+    setIsLookingUpTaxpayer(true);
+    setStatusMessage({ type: 'info', text: `Đang tra cứu tên và địa chỉ doanh nghiệp theo MST ${targetMst}...` });
+    try {
+      const res = await resolveTaxpayerInfo(targetMst);
+      if (res.name || res.address) {
+        if (res.name) setTaxpayerName(res.name);
+        if (res.address) setCompanyAddress(res.address);
+        setStatusMessage({
+          type: 'success',
+          text: `Đã tìm thấy thông tin: ${res.name || ''}${res.address ? ' - ' + res.address : ''}`
+        });
+      } else {
+        setStatusMessage({
+          type: 'error',
+          text: `Không tìm thấy thông tin doanh nghiệp cho MST ${targetMst}. Vui lòng nhập tay.`
+        });
+      }
+    } catch (err: any) {
+      setStatusMessage({ type: 'error', text: `Lỗi tra cứu: ${err.message}` });
+    } finally {
+      setIsLookingUpTaxpayer(false);
     }
   };
 
@@ -279,6 +313,16 @@ export const AccountConfigModal: React.FC<AccountConfigModalProps> = ({
               <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider">
                 Mã số thuế (Tên đăng nhập) <span className="text-[#ef4444]">*</span>
               </label>
+              <button
+                type="button"
+                onClick={() => handleAutoLookupTaxpayer()}
+                disabled={isLookingUpTaxpayer || !taxCode.trim()}
+                className="text-[11px] text-blue-600 hover:text-blue-800 flex items-center gap-1 font-semibold hover:underline disabled:opacity-40 cursor-pointer"
+                title="Tự động tra cứu Tên doanh nghiệp và Địa chỉ trụ sở từ CSDL Đăng ký kinh doanh"
+              >
+                <RefreshCw className={`w-3 h-3 ${isLookingUpTaxpayer ? 'animate-spin text-blue-600' : ''}`} />
+                <span>{isLookingUpTaxpayer ? 'Đang tra cứu...' : 'Lấy thông tin theo MST'}</span>
+              </button>
             </div>
             <div className="relative">
               <Building2 className="w-3.5 h-3.5 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
@@ -286,6 +330,11 @@ export const AccountConfigModal: React.FC<AccountConfigModalProps> = ({
                 type="text"
                 value={taxCode}
                 onChange={(e) => setTaxCode(e.target.value.trim())}
+                onBlur={() => {
+                  if (taxCode.trim() && (!taxpayerName.trim() || taxpayerName.startsWith('DOANH NGHIỆP NỘP THUẾ'))) {
+                    handleAutoLookupTaxpayer(taxCode.trim());
+                  }
+                }}
                 placeholder="VD: 0100109106 hoặc 4000926165"
                 className="w-full pl-8 pr-3 py-2 text-xs bg-white border border-[#d1d5db] rounded focus:border-[#ef4444] focus:outline-hidden font-mono tracking-wider text-gray-900"
                 required
@@ -295,16 +344,36 @@ export const AccountConfigModal: React.FC<AccountConfigModalProps> = ({
 
           {/* Thông tin pháp nhân dùng khi lập và in tờ khai; có thể lưu mà không đăng nhập lại. */}
           <div>
-            <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1">Tên doanh nghiệp / người nộp thuế</label>
-            <input type="text" value={taxpayerName} onChange={(e) => setTaxpayerName(e.target.value)}
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider">
+                Tên doanh nghiệp / người nộp thuế
+              </label>
+              {taxpayerName && !taxpayerName.startsWith('DOANH NGHIỆP NỘP THUẾ') && (
+                <span className="text-[10px] text-emerald-600 font-medium flex items-center gap-0.5">
+                  <CheckCircle2 className="w-3 h-3 text-emerald-500" />
+                  Đã xác thực theo MST
+                </span>
+              )}
+            </div>
+            <input
+              type="text"
+              value={taxpayerName}
+              onChange={(e) => setTaxpayerName(e.target.value)}
               placeholder="Nhập tên doanh nghiệp theo đăng ký thuế"
-              className="w-full px-3 py-2 text-xs bg-white border border-gray-300 rounded focus:border-blue-500 focus:outline-hidden text-gray-900" />
+              className="w-full px-3 py-2 text-xs bg-white border border-gray-300 rounded focus:border-blue-500 focus:outline-hidden text-gray-900"
+            />
           </div>
           <div>
-            <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1">Địa chỉ trụ sở doanh nghiệp</label>
-            <textarea value={companyAddress} onChange={(e) => setCompanyAddress(e.target.value)} rows={2}
+            <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1">
+              Địa chỉ trụ sở doanh nghiệp
+            </label>
+            <textarea
+              value={companyAddress}
+              onChange={(e) => setCompanyAddress(e.target.value)}
+              rows={2}
               placeholder="Nhập địa chỉ trụ sở theo đăng ký thuế"
-              className="w-full px-3 py-2 text-xs bg-white border border-gray-300 rounded focus:border-blue-500 focus:outline-hidden text-gray-900 resize-y" />
+              className="w-full px-3 py-2 text-xs bg-white border border-gray-300 rounded focus:border-blue-500 focus:outline-hidden text-gray-900 resize-y"
+            />
           </div>
 
           {/* Password */}
