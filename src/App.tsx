@@ -48,7 +48,7 @@ import {
   WatchlistEnterprise
 } from './services/invoiceRiskEngine';
 import { 
-  getStoredUserSession, 
+  validateAccountSession, 
   logoutSupabase, 
   SupabaseUser 
 } from './services/supabaseClient';
@@ -110,9 +110,29 @@ export default function App() {
   const { toast, showAlert } = useNotification();
 
   // Supabase User Authentication Gate
-  const [currentUser, setCurrentUser] = useState<SupabaseUser | null>(() => {
-    return getStoredUserSession();
-  });
+  const [currentUser, setCurrentUser] = useState<SupabaseUser | null>(null);
+  const [checkingAccount, setCheckingAccount] = useState(true);
+  useEffect(() => {
+    let alive = true;
+    let running = false;
+    const check = async () => {
+      if (running) return;
+      running = true;
+      try {
+        const user = await validateAccountSession();
+        if (alive) setCurrentUser(user);
+      } catch {
+        if (alive) setCurrentUser(null);
+      } finally {
+        running = false;
+        if (alive) setCheckingAccount(false);
+      }
+    };
+    void check();
+    const timer = window.setInterval(check, 30000);
+    window.addEventListener('focus', check);
+    return () => { alive = false; window.clearInterval(timer); window.removeEventListener('focus', check); };
+  }, []);
   const [isUserManagementOpen, setIsUserManagementOpen] = useState(false);
 
   // Account Configuration State (Lưu lại thông tin MST và Mật khẩu ở local máy người dùng)
@@ -2050,6 +2070,7 @@ export default function App() {
 
   // Yêu cầu đăng nhập bằng tài khoản lưu thông tin ở Supabase khi bắt đầu mở app
   // Sau khi đăng nhập thành công mới chuyển đến giao diện tra cứu
+  if (checkingAccount) return <div className="p-8 text-center">Đang kiểm tra tài khoản...</div>;
   if (!currentUser) {
     return <LoginScreen onLoginSuccess={(user) => setCurrentUser(user)} />;
   }
