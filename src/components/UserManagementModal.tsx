@@ -18,7 +18,7 @@ import {
   listSupabaseUsers, 
   createSupabaseUser, 
   updateSupabaseUser,
-  getSupabaseConfig
+  getSupabaseConfig, renewSupabaseUser
 } from '../services/supabaseClient';
 
 interface UserManagementModalProps {
@@ -43,6 +43,10 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
   const [newEmail, setNewEmail] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [newRole, setNewRole] = useState<'admin' | 'accountant' | 'user'>('accountant');
+  const [days, setDays] = useState(30);
+  const [renewing, setRenewing] = useState<string | null>(null);
+  const [renewDays, setRenewDays] = useState(30);
+  const [amount, setAmount] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const fetchUsers = async () => {
@@ -65,7 +69,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
     }
   }, [isOpen]);
 
-  if (!isOpen) return null;
+  if (!isOpen || currentUser?.role !== 'admin') return null;
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -88,6 +92,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
       password: newPassword.trim(),
       role: newRole,
       status: 'active',
+      days,
     });
 
     setIsSubmitting(false);
@@ -123,7 +128,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-2xs flex items-center justify-center p-4">
-      <div className="bg-white rounded-xl max-w-3xl w-full shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+      <div className="bg-white rounded-xl max-w-5xl w-full shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto animate-in fade-in zoom-in-95 duration-150">
         {/* Header */}
         <div className="bg-slate-900 text-white px-6 py-4 flex items-center justify-between border-b border-slate-800">
           <div className="flex items-center gap-3">
@@ -274,6 +279,9 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                 </div>
               </div>
 
+              {newRole !== 'admin' && <label className="block text-xs">Thời hạn sử dụng (ngày)
+                <input type="number" min={1} max={3660} required value={days} onChange={e=>setDays(Number(e.target.value))} className="block border rounded p-2 w-full" />
+              </label>}
               <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
                 <button
                   type="button"
@@ -294,6 +302,16 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
             </form>
           )}
 
+          {renewing && <form className="p-3 border rounded space-y-2 text-xs" onSubmit={async e=>{
+            e.preventDefault(); if(isSubmitting)return; setIsSubmitting(true);
+            try {const res=await renewSupabaseUser(renewing,renewDays,Number(amount));setStatusMessage({type:res.success?'success':'error',text:res.success?'Đã ghi nhận thanh toán và gia hạn.':res.error||'Gia hạn thất bại.'});if(res.success){setRenewing(null);await fetchUsers();}}catch{setStatusMessage({type:'error',text:'Lỗi gia hạn.'});}finally{setIsSubmitting(false);}
+          }}>
+            <div className="font-bold">Gia hạn: {users.find(u=>u.id===renewing)?.username}</div>
+            <label className="block">Số ngày gia hạn <input className="border rounded p-2" type="number" min={1} max={3660} required value={renewDays} onChange={e=>setRenewDays(Number(e.target.value))}/></label>
+            <label className="block">Số tiền đã nhận (VNĐ) <input className="border rounded p-2" type="number" min={1} step={1} required value={amount} onChange={e=>setAmount(e.target.value)}/></label>
+            <button disabled={isSubmitting} className="bg-blue-600 text-white rounded p-2" type="submit">Xác nhận đã thanh toán và gia hạn</button>
+            <button type="button" className="ml-2" onClick={()=>setRenewing(null)}>Hủy</button>
+          </form>}
           {/* Users Table */}
           <div className="border border-slate-200 rounded-xl overflow-hidden shadow-2xs">
             <table className="w-full text-left text-xs text-slate-700">
@@ -302,20 +320,21 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                   <th className="px-4 py-2.5">Tài khoản / Họ tên</th>
                   <th className="px-4 py-2.5">Email</th>
                   <th className="px-4 py-2.5">Phân quyền</th>
-                  <th className="px-4 py-2.5">Trạng thái</th>
+                  <th className="px-4 py-2.5">Hết hạn</th><th className="px-4 py-2.5">Trạng thái</th>
                   <th className="px-4 py-2.5 text-right">Thao tác</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white">
                 {users.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="px-4 py-6 text-center text-slate-400">
+                    <td colSpan={6} className="px-4 py-6 text-center text-slate-400">
                       Chưa có tài khoản nào được lưu trên Supabase.
                     </td>
                   </tr>
                 ) : (
                   users.map((u) => {
                     const isAdmin = u.role === 'admin';
+                    const expired = !!u.expiresAt && Date.parse(u.expiresAt) <= Date.now();
                     const isSelf = currentUser?.username === u.username || currentUser?.email === u.email;
 
                     return (
@@ -338,6 +357,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                             {isAdmin ? 'Admin' : u.role === 'accountant' ? 'Kế toán' : 'Người dùng'}
                           </span>
                         </td>
+                        <td className="px-4 py-3">{u.expiresAt ? new Date(u.expiresAt).toLocaleDateString("vi-VN",{timeZone:"Asia/Ho_Chi_Minh"}) : "Không giới hạn"}</td>
                         <td className="px-4 py-3">
                           <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium ${
                             u.status === 'locked'
@@ -345,10 +365,11 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                               : 'bg-emerald-100 text-emerald-800'
                           }`}>
                             <span className={`w-1.5 h-1.5 rounded-full ${u.status === 'locked' ? 'bg-rose-500' : 'bg-emerald-500'}`} />
-                            {u.status === 'locked' ? 'Đã khóa' : 'Hoạt động'}
+                            {u.status === 'locked' ? 'Đã khóa' : expired ? 'Hết hạn' : 'Hoạt động'}
                           </span>
                         </td>
                         <td className="px-4 py-3 text-right">
+                          {!isAdmin && <button type="button" className="mr-2 text-blue-700 underline" onClick={()=>{setRenewing(u.id);setAmount('');}}>Gia hạn</button>}
                           {!isSelf && (
                             <button
                               type="button"
