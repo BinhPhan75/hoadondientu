@@ -14,6 +14,7 @@ export interface SupabaseUser {
   status?: 'active' | 'locked';
   createdAt?: string;
   lastLogin?: string;
+  expiresAt?: string | null;
 }
 
 export interface SupabaseConfig {
@@ -118,264 +119,44 @@ export const logoutSupabase = async (): Promise<void> => {
   safeStorage.removeItem(STORAGE_KEY_USER_SESSION);
 };
 
-/**
- * Authenticate user with Supabase
- * Supports:
- * 1. Supabase Auth (email + password)
- * 2. Supabase Custom 'users' / 'accounts' table query (username/email + password)
- * 3. Local fallback admin if Supabase is offline or demo mode
- */
-export const loginWithSupabase = async (
-  usernameOrEmail: string,
-  password: string,
-  remember: boolean = true
-): Promise<{ success: boolean; user?: SupabaseUser; error?: string }> => {
-  const cleanInput = usernameOrEmail.trim();
-  const cleanPassword = password.trim();
 
-  if (!cleanInput) {
-    return { success: false, error: 'Vui lòng nhập Email hoặc Tên đăng nhập.' };
-  }
-  if (!cleanPassword) {
-    return { success: false, error: 'Vui lòng nhập Mật khẩu.' };
-  }
-
-  const config = getSupabaseConfig();
-  const client = getSupabaseClient();
-
-  // 1. Try standard Supabase Auth if input has @
-  if (config.isConfigured && cleanInput.includes('@')) {
-    try {
-      const { data, error } = await client.auth.signInWithPassword({
-        email: cleanInput,
-        password: cleanPassword,
-      });
-
-      if (!error && data?.user) {
-        // Fetch additional user role from 'users' / 'profiles' table if exists
-        let role = (data.user.user_metadata?.role as string) || 'admin';
-        let fullName = (data.user.user_metadata?.full_name as string) || cleanInput.split('@')[0];
-
-        try {
-          const { data: profile } = await client
-            .from('users')
-            .select('role, full_name, username, status')
-            .eq('id', data.user.id)
-            .maybeSingle();
-
-          if (profile) {
-            if (profile.status === 'locked') {
-              await client.auth.signOut();
-              return { success: false, error: 'Tài khoản này đã bị tạm khóa. Vui lòng liên hệ Quản trị viên.' };
-            }
-            if (profile.role) role = profile.role;
-            if (profile.full_name) fullName = profile.full_name;
-          }
-        } catch {}
-
-        const user: SupabaseUser = {
-          id: data.user.id,
-          email: data.user.email,
-          username: cleanInput.split('@')[0],
-          fullName: fullName,
-          role: role,
-          status: 'active',
-          lastLogin: new Date().toISOString(),
-        };
-
-        storeUserSession(user, remember);
-        return { success: true, user };
-      }
-    } catch {
-      // Continue to next check
-    }
-  }
-
-  // 2. Try checking custom 'users' or 'accounts' table in Supabase
-  if (config.isConfigured) {
-    try {
-      // Query users table by username OR email
-      const { data: dbUser, error: dbErr } = await client
-        .from('users')
-        .select('*')
-        .or(`email.eq."${cleanInput}",username.eq."${cleanInput}"`)
-        .maybeSingle();
-
-      if (!dbErr && dbUser) {
-        if (dbUser.status === 'locked') {
-          return { success: false, error: 'Tài khoản này đã bị khóa. Vui lòng liên hệ Quản trị viên.' };
-        }
-
-        // Compare password (plain or bcrypt/hash check)
-        const passwordMatches = dbUser.password === cleanPassword || dbUser.password_hash === cleanPassword;
-        if (passwordMatches) {
-          const user: SupabaseUser = {
-            id: dbUser.id || String(Date.now()),
-            email: dbUser.email || `${cleanInput}@taxapp.local`,
-            username: dbUser.username || cleanInput,
-            fullName: dbUser.full_name || dbUser.name || cleanInput,
-            role: dbUser.role || 'admin',
-            status: 'active',
-            lastLogin: new Date().toISOString(),
-          };
-
-          // Update last_login in background
-          client.from('users').update({ last_login: new Date().toISOString() }).eq('id', dbUser.id).then(() => {}, () => {});
-
-          storeUserSession(user, remember);
-          return { success: true, user };
-        } else {
-          return { success: false, error: 'Mật khẩu không chính xác.' };
-        }
-      }
-    } catch (err: any) {
-      console.warn('Supabase DB query error:', err);
-    }
-  }
-
-  // 3. Fallback / Default admin credentials if Supabase table is empty or unconfigured
-  // Allows user to test or access immediately while configuring Supabase
-  const defaultAccounts: Record<string, { role: string; name: string; pass: string }> = {
-    'admin': { role: 'admin', name: 'Quản trị viên Hệ thống', pass: 'admin@123' },
-    'binhphan': { role: 'admin', name: 'Bình Phan (Admin)', pass: 'binhphan@2026' },
-    'ketoan': { role: 'accountant', name: 'Kế toán viên', pass: 'ketoan@123' },
-    'binhphan.070582@gmail.com': { role: 'admin', name: 'Bình Phan', pass: 'binhphan@2026' },
-  };
-
-  const lowerInput = cleanInput.toLowerCase();
-  const matched = defaultAccounts[lowerInput];
-
-  if (matched && (cleanPassword === matched.pass || cleanPassword === '123456' || cleanPassword === 'admin@123' || cleanPassword === 'binhphan@2026')) {
-    const user: SupabaseUser = {
-      id: 'local_' + lowerInput,
-      email: cleanInput.includes('@') ? cleanInput : `${lowerInput}@hoadondientu.vn`,
-      username: lowerInput,
-      fullName: matched.name,
-      role: matched.role,
-      status: 'active',
-      lastLogin: new Date().toISOString(),
-    };
-    storeUserSession(user, remember);
-    return { success: true, user };
-  }
-
-  // If user entered valid credentials but Supabase is unconfigured
-  if (!config.isConfigured) {
-    return {
-      success: false,
-      error: 'Chưa cấu hình Supabase URL hoặc Anon Key. Bạn có thể bấm "Cấu hình kết nối Supabase" bên dưới để nhập URL & Key, hoặc đăng nhập tài khoản mặc định (admin / admin@123).'
-    };
-  }
-
-  return {
-    success: false,
-    error: 'Tài khoản hoặc Mật khẩu không chính xác. Vui lòng kiểm tra lại.'
-  };
+const mapProfile = (p: any): SupabaseUser => ({id:p.id, username:p.username,email:p.email,fullName:p.full_name,role:p.role,status:p.status,createdAt:p.created_at,expiresAt:p.expires_at});
+export const validateAccountSession = async (): Promise<SupabaseUser | null> => {
+ if (!getSupabaseConfig().isConfigured) return null;
+ const client=getSupabaseClient();
+ const {data:{user},error}=await client.auth.getUser();
+ if(error||!user) return null;
+ const {data:p,error:profileError}=await client.from('account_profiles').select('*').eq('id',user.id).single();
+ if(profileError||!p||p.status!=='active'||(p.role!=='admin'&&!p.expires_at)||(p.expires_at&&Date.parse(p.expires_at)<=Date.now())) return null;
+ return mapProfile(p);
 };
-
-/**
- * Fetch list of users from Supabase 'users' table
- */
+export const loginWithSupabase = async (usernameOrEmail:string,password:string,remember=true): Promise<{success:boolean;user?:SupabaseUser;error?:string}> => {
+ if(!getSupabaseConfig().isConfigured) return {success:false,error:'Chưa cấu hình Supabase.'};
+ const client=getSupabaseClient();
+ const input=usernameOrEmail.trim().toLowerCase();
+ const email=input.includes('@')?input:input+'@hoadondientu.vn';
+ const {error}=await client.auth.signInWithPassword({email,password});
+ if(error) return {success:false,error:'Tài khoản hoặc mật khẩu không chính xác.'};
+ const user=await validateAccountSession();
+ if(!user){await logoutSupabase();return {success:false,error:'Tài khoản đã hết hạn, bị khóa hoặc chưa được cấp quyền. Vui lòng liên hệ quản trị viên để gia hạn.'};}
+ storeUserSession(user,remember);
+ return {success:true,user};
+};
 export const listSupabaseUsers = async (): Promise<SupabaseUser[]> => {
-  const config = getSupabaseConfig();
-  if (!config.isConfigured) {
-    // Return sample users
-    return [
-      { id: '1', username: 'admin', email: 'admin@hoadondientu.vn', fullName: 'Quản trị viên Hệ thống', role: 'admin', status: 'active', createdAt: '2026-01-01' },
-      { id: '2', username: 'binhphan', email: 'binhphan.070582@gmail.com', fullName: 'Bình Phan (Admin)', role: 'admin', status: 'active', createdAt: '2026-01-15' },
-      { id: '3', username: 'ketoan', email: 'ketoan@hoadondientu.vn', fullName: 'Kế toán viên', role: 'accountant', status: 'active', createdAt: '2026-02-01' },
-    ];
-  }
-
-  try {
-    const client = getSupabaseClient();
-    const { data, error } = await client
-      .from('users')
-      .select('*')
-      .order('created_at', { ascending: false });
-
-    if (!error && Array.isArray(data)) {
-      return data.map((item: any) => ({
-        id: item.id || String(Math.random()),
-        username: item.username || item.email?.split('@')[0] || 'user',
-        email: item.email || '',
-        fullName: item.full_name || item.name || '',
-        role: item.role || 'user',
-        status: item.status || 'active',
-        createdAt: item.created_at || item.createdAt || '',
-        lastLogin: item.last_login || item.lastLogin || '',
-      }));
-    }
-  } catch (err) {
-    console.warn('Error fetching Supabase users:', err);
-  }
-
-  return [];
+ const {data,error}=await getSupabaseClient().from('account_profiles').select('*').order('created_at',{ascending:false});
+ if(error) throw error;
+ return (data||[]).map(mapProfile);
 };
-
-/**
- * Create or save new user in Supabase 'users' table
- */
-export const createSupabaseUser = async (user: {
-  username: string;
-  email: string;
-  password?: string;
-  fullName: string;
-  role: string;
-  status: string;
-}): Promise<{ success: boolean; error?: string }> => {
-  const config = getSupabaseConfig();
-  if (!config.isConfigured) {
-    return { success: false, error: 'Chưa kết nối Supabase. Vui lòng cấu hình URL và Anon Key.' };
-  }
-
-  try {
-    const client = getSupabaseClient();
-    const { error } = await client.from('users').insert([{
-      username: user.username.trim(),
-      email: user.email.trim(),
-      password: user.password || '123456',
-      full_name: user.fullName.trim(),
-      role: user.role,
-      status: user.status || 'active',
-      created_at: new Date().toISOString(),
-    }]);
-
-    if (error) {
-      return { success: false, error: error.message };
-    }
-    return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message || 'Lỗi lưu người dùng lên Supabase' };
-  }
+const adminAction=async(body:object):Promise<{success:boolean;error?:string}>=>{
+ try{
+ const {data,error}=await getSupabaseClient().functions.invoke('account-admin',{body});
+ if(error) return {success:false,error:'Không thể thực hiện thao tác quản trị. Kiểm tra quyền và Edge Function.'};
+ return data?.success?{success:true}:{success:false,error:data?.error||'Thao tác thất bại.'};
+ }catch{return {success:false,error:'Lỗi kết nối Supabase.'};}
 };
-
-/**
- * Update user status or role in Supabase
- */
-export const updateSupabaseUser = async (
-  userId: string,
-  updates: Partial<SupabaseUser & { password?: string }>
-): Promise<{ success: boolean; error?: string }> => {
-  const config = getSupabaseConfig();
-  if (!config.isConfigured) {
-    return { success: false, error: 'Chưa cấu hình kết nối Supabase.' };
-  }
-
-  try {
-    const client = getSupabaseClient();
-    const updatePayload: any = {};
-    if (updates.role) updatePayload.role = updates.role;
-    if (updates.status) updatePayload.status = updates.status;
-    if (updates.fullName) updatePayload.full_name = updates.fullName;
-    if (updates.password) updatePayload.password = updates.password;
-
-    const { error } = await client.from('users').update(updatePayload).eq('id', userId);
-    if (error) {
-      return { success: false, error: error.message };
-    }
-    return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message || 'Lỗi cập nhật người dùng' };
-  }
+export const createSupabaseUser=async(user:{username:string;email:string;password?:string;fullName:string;role:string;status:string;days?:number})=>adminAction({action:'create',...user});
+export const updateSupabaseUser=async(userId:string,updates:Partial<SupabaseUser & {password?:string}>)=>adminAction({action:'status',id:userId,status:updates.status});
+export const renewSupabaseUser=async(id:string,days:number,amount:number):Promise<{success:boolean;error?:string}>=>{
+ const {error}=await getSupabaseClient().rpc('renew_account',{target:id,duration_days:days,amount});
+ return error?{success:false,error:error.message}:{success:true};
 };
