@@ -18,7 +18,7 @@ import {
   listSupabaseUsers, 
   createSupabaseUser, 
   updateSupabaseUser,
-  getSupabaseConfig, renewSupabaseUser
+  getSupabaseConfig, renewSupabaseUser, resetSupabaseUserPassword
 } from '../services/supabaseClient';
 
 interface UserManagementModalProps {
@@ -33,6 +33,15 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
   currentUser,
 }) => {
   const [users, setUsers] = useState<SupabaseUser[]>([]);
+  const [lastRefresh, setLastRefresh] = useState(0);
+  const [resetting, setResetting] = useState<string | null>(null);
+  const [resetPassword, setResetPassword] = useState('');
+  const online = (u: SupabaseUser) => {
+    const age = lastRefresh - Date.parse(u.lastSeenAt || '');
+    return u.status === 'active' && (!u.expiresAt || Date.parse(u.expiresAt)>lastRefresh) && Number.isFinite(age) && age >= -10000 && age <= 180000;
+  };
+  const fmt = (value: string) => new Date(value).toLocaleDateString('vi-VN',{day:'2-digit',month:'2-digit',year:'numeric',timeZone:'Asia/Ho_Chi_Minh'});
+  const fmtTime = (value: string) => new Date(value).toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit',timeZone:'Asia/Ho_Chi_Minh'});
   const [isLoading, setIsLoading] = useState(false);
   const [showAddForm, setShowAddForm] = useState(false);
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -54,6 +63,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
     try {
       const data = await listSupabaseUsers();
       setUsers(data);
+      setLastRefresh(Date.now());
     } catch {
       setStatusMessage({ type: 'error', text: 'Không thể tải danh sách tài khoản từ Supabase.' });
     } finally {
@@ -68,6 +78,16 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
       setShowAddForm(false);
     }
   }, [isOpen]);
+  useEffect(() => {
+    if (!isOpen || currentUser?.role !== 'admin') return;
+    let alive = true, running = false;
+    const timer = window.setInterval(async () => {
+      if (running) return;
+      running = true;
+      try { const data = await listSupabaseUsers(); if (alive) { setUsers(data); setLastRefresh(Date.now()); } } catch {} finally { running = false; }
+    }, 30000);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, [isOpen, currentUser?.role]);
 
   if (!isOpen || currentUser?.role !== 'admin') return null;
 
@@ -128,7 +148,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-2xs flex items-center justify-center p-4">
-      <div className="bg-white rounded-xl max-w-5xl w-full shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto animate-in fade-in zoom-in-95 duration-150">
+      <div className="bg-white rounded-xl max-w-6xl w-full shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto animate-in fade-in zoom-in-95 duration-150">
         {/* Header */}
         <div className="bg-slate-900 text-white px-6 py-4 flex items-center justify-between border-b border-slate-800">
           <div className="flex items-center gap-3">
@@ -313,6 +333,20 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
             <button disabled={isSubmitting} className="bg-blue-600 text-white rounded p-2" type="submit">Xác nhận đã thanh toán và gia hạn</button>
             <button type="button" className="ml-2" onClick={()=>setRenewing(null)}>Hủy</button>
           </form>}
+          {resetting && <form className="p-3 border rounded space-y-2 text-xs" onSubmit={async e=>{
+            e.preventDefault(); if(isSubmitting)return; setIsSubmitting(true);
+            try { const result=await resetSupabaseUserPassword(resetting,resetPassword); setStatusMessage({type:result.success?'success':'error',text:result.success?'Đã đặt lại mật khẩu.':result.error||'Không thể đặt lại mật khẩu.'}); if(result.success){setResetting(null);setResetPassword('');} } finally {setIsSubmitting(false);}
+          }}>
+            <div className="font-bold">Đặt lại mật khẩu: {users.find(u=>u.id===resetting)?.username}</div>
+            <input type="password" autoComplete="new-password" minLength={8} maxLength={72} required value={resetPassword} onChange={e=>setResetPassword(e.target.value)} placeholder="Mật khẩu mới" className="border rounded p-2"/>
+            <button type="submit" disabled={isSubmitting} className="ml-2 bg-blue-600 text-white rounded p-2">Lưu mật khẩu</button>
+            <button type="button" onClick={()=>{setResetting(null);setResetPassword('');}} className="ml-2">Hủy</button>
+          </form>}
+          <div className="text-xs text-slate-600 flex gap-3 items-center">
+            <strong className="text-emerald-700">{users.filter(online).length}/{users.length} online</strong>
+            <span>Online nếu ứng dụng liên hệ máy chủ trong 3 phút gần nhất. Tự cập nhật mỗi 30 giây.</span>
+            {!!lastRefresh && <span>Cập nhật: {fmtTime(new Date(lastRefresh).toISOString())}</span>}
+          </div>
           {/* Users Table */}
           <div className="border border-slate-200 rounded-xl overflow-hidden shadow-2xs">
             <table className="w-full text-left text-xs text-slate-700">
@@ -322,13 +356,13 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                   <th className="px-4 py-2.5">Email</th>
                   <th className="px-4 py-2.5">Phân quyền</th>
                   <th className="px-4 py-2.5">Hết hạn</th><th className="px-4 py-2.5">Trạng thái</th>
-                  <th className="px-4 py-2.5 text-right">Thao tác</th>
+                  <th className="px-4 py-2.5">Trực tuyến</th><th className="px-4 py-2.5">Hoạt động cuối</th><th className="px-4 py-2.5 text-right">Thao tác</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white">
                 {users.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="px-4 py-6 text-center text-slate-400">
+                    <td colSpan={8} className="px-4 py-6 text-center text-slate-400">
                       Chưa có tài khoản nào được lưu trên Supabase.
                     </td>
                   </tr>
@@ -358,7 +392,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                             {isAdmin ? 'Admin' : u.role === 'accountant' ? 'Kế toán' : 'Người dùng'}
                           </span>
                         </td>
-                        <td className="px-4 py-3">{u.expiresAt ? new Date(u.expiresAt).toLocaleDateString("vi-VN",{timeZone:"Asia/Ho_Chi_Minh"}) : "Không giới hạn"}</td>
+                        <td className="px-4 py-3">{u.expiresAt ? <>{fmt(u.expiresAt)}<div className="text-[11px] text-slate-500">{Math.max(0,Math.ceil((Date.parse(u.expiresAt)-Date.now())/86400000))} ngày còn lại</div></> : "Không giới hạn"}</td>
                         <td className="px-4 py-3">
                           <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium ${
                             u.status === 'locked'
@@ -369,7 +403,10 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                             {u.status === 'locked' ? 'Đã khóa' : expired ? 'Hết hạn' : 'Hoạt động'}
                           </span>
                         </td>
+                        <td className="px-4 py-3"><span className={online(u)?'text-emerald-700':'text-slate-400'}>{online(u)?'● Online':'● Offline'}</span></td>
+                        <td className="px-4 py-3 whitespace-nowrap">{u.lastSeenAt ? <>{fmt(u.lastSeenAt)}<div className="text-slate-500">{fmtTime(u.lastSeenAt)}</div></>:'Chưa ghi nhận'}</td>
                         <td className="px-4 py-3 text-right">
+                          {!isAdmin && <button type="button" title="Đặt lại mật khẩu" className="mr-2 text-blue-700 underline" onClick={()=>{setResetting(u.id);setResetPassword('');}}>Mật khẩu</button>}
                           {!isAdmin && <button type="button" className="mr-2 text-blue-700 underline" onClick={()=>{setRenewing(u.id);setAmount('');}}>Gia hạn</button>}
                           {!isSelf && !isAdmin && (
                             <button

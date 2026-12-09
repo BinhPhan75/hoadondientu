@@ -15,6 +15,7 @@ export interface SupabaseUser {
   status?: 'active' | 'locked';
   createdAt?: string;
   lastLogin?: string;
+  lastSeenAt?: string | null;
   expiresAt?: string | null;
 }
 
@@ -163,3 +164,6 @@ const adminAction=async(body:object):Promise<{success:boolean;error?:string}>=>{
 export const createSupabaseUser=async(user:{username:string;email:string;password?:string;fullName:string;role:string;status:string;days?:number})=>adminAction({action:'create',...user});
 export const updateSupabaseUser=async(userId:string,updates:Partial<SupabaseUser & {password?:string}>)=>adminAction({action:'status',id:userId,status:updates.status});
 export const renewSupabaseUser=async(id:string,days:number,amount:number)=>adminAction({action:'renew',id,days,amount});
+
+export const sendAccountHeartbeat=()=>adminAction({action:'heartbeat'});
+export const resetSupabaseUserPassword=(id:string,password:string)=>adminAction({action:'reset-password',id,password});

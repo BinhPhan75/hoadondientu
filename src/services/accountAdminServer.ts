@@ -23,8 +23,20 @@ export async function accountAdmin(req:Request,res:Response) {
  const token=req.get('Authorization')?.replace(/^Bearer /i,'');
  if(!token) return reply({error:'Phiên đăng nhập không hợp lệ.'},401);
  const {data:{user},error}=await db.auth.getUser(token);
- if(error||!user||!activeAccount(user)||accountFromAuth(user).role!=='admin') return reply({error:'Không có quyền quản trị.'},403);
+ if(error||!user||!activeAccount(user)) return reply({error:'Phiên đăng nhập không hợp lệ.'},403);
  const b=req.body||{};
+ if(b.action==='heartbeat'){
+  const {error}=await db.auth.admin.updateUserById(user.id,{app_metadata:{last_seen_at:new Date().toISOString()}});
+  return error?reply({error:'Không thể cập nhật trạng thái.'},503):reply({success:true});
+ }
+ if(accountFromAuth(user).role!=='admin') return reply({error:'Không có quyền quản trị.'},403);
+ if(b.action==='reset-password'){
+  if(typeof b.id!=='string'||b.id===user.id||typeof b.password!=='string'||b.password.length<8||b.password.length>72) return reply({error:'Mật khẩu phải có từ 8 đến 72 ký tự.'},400);
+  const {data,error}=await db.auth.admin.getUserById(b.id);
+  if(error||!data.user||accountFromAuth(data.user).role==='admin') return reply({error:'Không thể đặt lại mật khẩu tài khoản này.'},403);
+  const result=await db.auth.admin.updateUserById(b.id,{password:b.password});
+  return result.error?reply({error:'Không thể đặt lại mật khẩu.'},400):reply({success:true});
+ }
  if(b.action==='list') return reply({success:true,users:(await allUsers(db)).map(accountFromAuth)});
  if(b.action==='status'||b.action==='renew'){
   if(typeof b.id!=='string'||b.id===user.id) return reply({error:'Tài khoản không hợp lệ.'},400);
@@ -42,7 +54,7 @@ export async function accountAdmin(req:Request,res:Response) {
    const expires_at=new Date(Math.max(Number.isFinite(old)?old:0,Date.now())+b.days*86400000).toISOString();
    changes={expires_at,last_renewal:{paid_amount:b.amount,days:b.days,at:new Date().toISOString(),admin_id:user.id,old_expiry:p.expiresAt,new_expiry:expires_at}};
   }
-  const {error:updateError}=await db.auth.admin.updateUserById(target.id,{app_metadata:{...target.app_metadata,...changes}});
+  const {error:updateError}=await db.auth.admin.updateUserById(target.id,{app_metadata:changes});
   if(updateError) return reply({error:'Không thể cập nhật tài khoản.'},400);
   return reply({success:true});
  }

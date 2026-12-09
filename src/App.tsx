@@ -48,7 +48,8 @@ import {
   WatchlistEnterprise
 } from './services/invoiceRiskEngine';
 import { 
-  validateAccountSession, 
+  validateAccountSession,
+  sendAccountHeartbeat, 
   logoutSupabase, 
   SupabaseUser 
 } from './services/supabaseClient';
@@ -134,6 +135,20 @@ export default function App() {
     return () => { alive = false; window.clearInterval(timer); window.removeEventListener('focus', check); };
   }, []);
   const [isUserManagementOpen, setIsUserManagementOpen] = useState(false);
+  const accountUserId = currentUser?.id;
+  useEffect(() => {
+    if (!accountUserId) return;
+    let running = false;
+    const beat = async () => {
+      if (running) return;
+      running = true;
+      try { await sendAccountHeartbeat(); } finally { running = false; }
+    };
+    void beat();
+    const timer = window.setInterval(beat, 60000);
+    window.addEventListener('focus', beat);
+    return () => { window.clearInterval(timer); window.removeEventListener('focus', beat); };
+  }, [accountUserId]);
 
   // Account Configuration State (Lưu lại thông tin MST và Mật khẩu ở local máy người dùng)
   const [account, setAccount] = useState<GDTAccountConfig>(() => {
@@ -2075,6 +2090,8 @@ export default function App() {
     return <LoginScreen onLoginSuccess={(user) => setCurrentUser(user)} />;
   }
 
+  const accountDaysLeft = currentUser.expiresAt ? Math.max(0, Math.ceil((Date.parse(currentUser.expiresAt)-Date.now())/86400000)) : null;
+
   // Compact layout for the embedded PMKT purchase lookup only.
   // The standalone invoice downloader retains its full navigation and tax summary.
   const embeddedPurchaseMode = window.parent !== window
@@ -2145,12 +2162,13 @@ export default function App() {
           isRefreshing={isRefreshing}
           onLogout={handleLogout}
           currentUser={currentUser}
-          onOpenUserManagement={() => setIsUserManagementOpen(true)}
+          onOpenUserManagement={currentUser.role === 'admin' ? () => setIsUserManagementOpen(true) : undefined}
           isSidebarCollapsed={isSidebarCollapsed}
           onToggleSidebar={handleToggleSidebar}
           activeReportTab={activeReportTab}
         />}
 
+        {!embeddedPurchaseMode && accountDaysLeft !== null && accountDaysLeft <= 7 && <div role="status" className="shrink-0 bg-amber-50 border-b border-amber-200 px-4 py-2 text-xs text-amber-900">Tài khoản còn {accountDaysLeft} ngày sử dụng. Vui lòng liên hệ quản trị viên để gia hạn.</div>}
         {/* Thanh chuyển đổi Báo cáo: Bảng kê mua vào | Bảng kê bán ra | Tờ khai thuế GTGT */}
         {!embeddedPurchaseMode && <div className="bg-white border-b border-slate-200 px-4 sm:px-6 py-2 flex items-center justify-between gap-3 shrink-0 shadow-2xs">
           <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5">
