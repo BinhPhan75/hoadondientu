@@ -2,13 +2,13 @@
 
 1. Create a new Supabase project, disable public signups in Authentication settings.
 2. Run account_schema.sql in SQL Editor once on the new project.
-3. Create the first admin in Authentication > Users with confirmed email admin@hoadondientu.vn and a strong unique password. Then run:
+3. Create the first admin in Authentication > Users with confirmed email admin@admin.vinaapp.xyz and a strong unique password. Then run:
 ```sql
 insert into public.account_profiles(id,username,email,full_name,role,status)
 select id,'admin',email,'Quản trị viên','admin','active' from auth.users where email='admin@hoadondientu.vn';
 ```
-4. Deploy Edge Function account-admin from supabase/functions/account-admin/index.ts (Supabase CLI: supabase functions deploy account-admin --project-ref YOUR_PROJECT_REF). Keep JWT verification enabled. Never expose service role key in frontend.
-5. Configure VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in deployment. Redeploy only after validation. Username login maps to username@hoadondientu.vn; the optional profile email is contact information, not an alternate login.
+4. Set SUPABASE_SERVICE_ROLE_KEY as a server-only Vercel environment variable. No Edge Function deployment is required. Never use VITE_ for this secret.
+5. Configure VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in deployment. Redeploy only after validation. Admin should sign in using the actual Authentication email. Other username logins map to username@hoadondientu.vn; the optional profile email is contact information, not an alternate login.
 6. Old sample accounts are not migrated. Recreate real accounts with new passwords; rotate any previously exposed passwords.
 
 Renewal is manual: admin confirms funds received and records VND amount and duration. The database extends from the later of current expiration and now, records an audit row, and preserves manual lock status. No automatic payment integration.
