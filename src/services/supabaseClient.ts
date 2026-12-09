@@ -263,7 +263,7 @@ export const loginWithSupabase = async (
   if (!config.isConfigured) {
     return {
       success: false,
-      error: 'Chưa cấu hình Supabase URL hoặc Anon Key. Bạn có thể bấm "Cấu hình kết nối Supabase" bên dưới để nhập URL & Key, hoặc đăng nhập tài khoản mặc định (admin / admin@123).'
+      error: 'Hệ thống chưa được cấu hình kết nối. Vui lòng liên hệ quản trị viên.'
     };
   }
 
