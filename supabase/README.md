@@ -1,18 +1,12 @@
-# Dedicated account project
+# Authentication only
 
-1. Create a new Supabase project, disable public signups in Authentication settings.
-2. Run account_schema.sql in SQL Editor once on the new project.
-3. Create the first admin in Authentication > Users with confirmed email YOUR_ADMIN_EMAIL and a strong unique password. Then run:
+Use a dedicated Supabase Auth project. Disable public signups. Create administrator(s) in Authentication > Users. Set the following server-controlled app_metadata using SQL Editor, substituting the actual UUID from Authentication (never store account identifiers or credentials in source):
 ```sql
-insert into public.account_profiles(id,username,email,full_name,role,status)
-select id,'admin',email,'Quản trị viên','admin','active' from auth.users where email='admin@hoadondientu.vn';
+update auth.users
+set raw_app_meta_data = coalesce(raw_app_meta_data, '{}'::jsonb) ||
+  jsonb_build_object('role','admin','status','active','username','admin','expires_at',null)
+where id = 'YOUR_AUTH_USER_UUID'::uuid;
 ```
-4. Set SUPABASE_SERVICE_ROLE_KEY as a server-only Vercel environment variable. No Edge Function deployment is required. Never use VITE_ for this secret.
-5. Configure VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in deployment. Redeploy only after validation. Login resolves username from account_profiles and actual email from Auth. New accounts require an email supplied by the administrator.
-6. Old sample accounts are not migrated. Recreate real accounts with new passwords; rotate any previously exposed passwords.
+Never grant admin based merely on being an Auth user or on user_metadata. No custom public tables or Edge Function are required. Existing Auth users without explicit active app_metadata are denied; migrate their metadata explicitly if needed. Old public tables are not deleted automatically.
 
-Renewal is manual: admin confirms funds received and records VND amount and duration. The database extends from the later of current expiration and now, records an audit row, and preserves manual lock status. No automatic payment integration.
-
-Acceptance checks before merging: create admin, create 1-day user, login, refresh, expire via SQL in test project, verify rejection and existing session UI revalidation, renew with positive amount, check audit, verify locked account remains locked, verify non-admin cannot create/update/renew, verify invoice functions and PMKT integration.
-
-Known limitation: frontend account gate is not a server-side authorization barrier for existing invoice proxy endpoints. Before commercial enforcement, add verified access token checks and active account checks to all applicable server routes, preserving separately authenticated PMKT integrations. Remember-me behavior also requires end-to-end verification.
+Vercel: VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY (server only). New users are created through the protected backend and stored in Auth. Renewal requires manual payment confirmation and preserves lock status; only the latest renewal is stored in app_metadata (not a complete audit history). Concurrent renewals are not transactional. Username resolution currently enumerates Auth users; use email directly for larger deployments. Before commercial use add distributed login rate limits and server-side authorization to existing invoice routes. Verify login, lock, expiry, renew, non-admin denial, and PMKT integration.

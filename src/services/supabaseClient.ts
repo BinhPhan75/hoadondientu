@@ -3,6 +3,7 @@
  * Manages authentication, user session persistence, and user management
  */
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { accountFromAuth, activeAccount } from './accountAuthPolicy';
 import { safeStorage } from '../utils/safeStorage';
 
 export interface SupabaseUser {
@@ -120,15 +121,12 @@ export const logoutSupabase = async (): Promise<void> => {
 };
 
 
-const mapProfile = (p: any): SupabaseUser => ({id:p.id, username:p.username,email:p.email,fullName:p.full_name,role:p.role,status:p.status,createdAt:p.created_at,expiresAt:p.expires_at});
 export const validateAccountSession = async (): Promise<SupabaseUser | null> => {
  if (!getSupabaseConfig().isConfigured) return null;
  const client=getSupabaseClient();
  const {data:{user},error}=await client.auth.getUser();
  if(error||!user) return null;
- const {data:p,error:profileError}=await client.from('account_profiles').select('*').eq('id',user.id).single();
- if(profileError||!p||p.status!=='active'||(p.role!=='admin'&&!p.expires_at)||(p.expires_at&&Date.parse(p.expires_at)<=Date.now())) return null;
- return mapProfile(p);
+ return activeAccount(user) ? accountFromAuth(user) : null;
 };
 export const loginWithSupabase = async (usernameOrEmail:string,password:string,remember=true): Promise<{success:boolean;user?:SupabaseUser;error?:string}> => {
  if(!getSupabaseConfig().isConfigured) return {success:false,error:'Hệ thống chưa được cấu hình kết nối. Vui lòng liên hệ quản trị viên.'};
@@ -145,9 +143,12 @@ export const loginWithSupabase = async (usernameOrEmail:string,password:string,r
  return {success:true,user};
 };
 export const listSupabaseUsers = async (): Promise<SupabaseUser[]> => {
- const {data,error}=await getSupabaseClient().from('account_profiles').select('*').order('created_at',{ascending:false});
- if(error) throw error;
- return (data||[]).map(mapProfile);
+ const {data:{session}}=await getSupabaseClient().auth.getSession();
+ if(!session) throw new Error('Phiên đăng nhập không hợp lệ.');
+ const response=await fetch('/api/account-admin',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.access_token},body:JSON.stringify({action:'list'})});
+ const data=await response.json();
+ if(!response.ok||!data.success) throw new Error(data.error||'Không thể tải tài khoản.');
+ return data.users;
 };
 const adminAction=async(body:object):Promise<{success:boolean;error?:string}>=>{
  try{
@@ -161,7 +162,4 @@ const adminAction=async(body:object):Promise<{success:boolean;error?:string}>=>{
 };
 export const createSupabaseUser=async(user:{username:string;email:string;password?:string;fullName:string;role:string;status:string;days?:number})=>adminAction({action:'create',...user});
 export const updateSupabaseUser=async(userId:string,updates:Partial<SupabaseUser & {password?:string}>)=>adminAction({action:'status',id:userId,status:updates.status});
-export const renewSupabaseUser=async(id:string,days:number,amount:number):Promise<{success:boolean;error?:string}>=>{
- const {error}=await getSupabaseClient().rpc('renew_account',{target:id,duration_days:days,amount});
- return error?{success:false,error:error.message}:{success:true};
-};
+export const renewSupabaseUser=async(id:string,days:number,amount:number)=>adminAction({action:'renew',id,days,amount});

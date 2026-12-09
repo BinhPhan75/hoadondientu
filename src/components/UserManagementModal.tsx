@@ -275,7 +275,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                   >
                     <option value="accountant">Kế toán viên (Tra cứu & Tải hóa đơn)</option>
                     <option value="user">Người dùng (Chỉ xem)</option>
-                    <option value="admin">Quản trị viên (Toàn quyền Admin)</option>
+                    
                   </select>
                 </div>
               </div>
@@ -336,7 +336,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                   users.map((u) => {
                     const isAdmin = u.role === 'admin';
                     const expired = !!u.expiresAt && Date.parse(u.expiresAt) <= Date.now();
-                    const isSelf = currentUser?.username === u.username || currentUser?.email === u.email;
+                    const isSelf = currentUser?.id === u.id;
 
                     return (
                       <tr key={u.id} className="hover:bg-slate-50/80 transition-colors">
@@ -371,7 +371,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                         </td>
                         <td className="px-4 py-3 text-right">
                           {!isAdmin && <button type="button" className="mr-2 text-blue-700 underline" onClick={()=>{setRenewing(u.id);setAmount('');}}>Gia hạn</button>}
-                          {!isSelf && (
+                          {!isSelf && !isAdmin && (
                             <button
                               type="button"
                               onClick={() => handleToggleStatus(u)}
