@@ -134,9 +134,11 @@ export const loginWithSupabase = async (usernameOrEmail:string,password:string,r
  if(!getSupabaseConfig().isConfigured) return {success:false,error:'Hệ thống chưa được cấu hình kết nối. Vui lòng liên hệ quản trị viên.'};
  const client=getSupabaseClient();
  const input=usernameOrEmail.trim().toLowerCase();
- const email=input.includes('@')?input:input+'@hoadondientu.vn';
- const {error}=await client.auth.signInWithPassword({email,password});
- if(error) return {success:false,error:'Tài khoản hoặc mật khẩu không chính xác.'};
+ const response=await fetch('/api/account-login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({usernameOrEmail:input,password})});
+ const data=await response.json();
+ if(!response.ok) return {success:false,error:data.error||'Đăng nhập thất bại.'};
+ const {error}=await client.auth.setSession({access_token:data.access_token,refresh_token:data.refresh_token});
+ if(error) return {success:false,error:'Không thể xác lập phiên đăng nhập.'};
  const user=await validateAccountSession();
  if(!user){await logoutSupabase();return {success:false,error:'Tài khoản đã hết hạn, bị khóa hoặc chưa được cấp quyền. Vui lòng liên hệ quản trị viên để gia hạn.'};}
  storeUserSession(user,remember);
