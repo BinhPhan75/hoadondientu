@@ -87,7 +87,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
 
     const res = await createSupabaseUser({
       username: newUsername.trim(),
-      email: newEmail.trim() || `${newUsername.trim()}@hoadondientu.vn`,
+      email: newEmail.trim(),
       fullName: newFullName.trim() || newUsername.trim(),
       password: newPassword.trim(),
       role: newRole,
@@ -238,10 +238,11 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
 
                 <div>
                   <label className="block text-slate-700 font-medium mb-1">
-                    Email
+                    Email đăng nhập *
                   </label>
                   <input
                     type="email"
+                    required
                     value={newEmail}
                     onChange={(e) => setNewEmail(e.target.value)}
                     placeholder="email@example.com"
