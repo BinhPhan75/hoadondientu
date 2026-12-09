@@ -30,6 +30,7 @@ import { VISNAM_RAPIDSSL_INTERMEDIATE } from './src/services/visnamCertificate';
 import { resolveInvoiceProvider } from './src/utils/providerRouting';
 import { fetchGdtInvoiceDetail, fetchGdtInvoiceXml, mergeGdtInvoiceDetail } from './src/utils/gdtDetail';
 
+import { accountAdmin } from './src/services/accountAdminServer';
 const app = express();
 
 function resolvePort(): number {
@@ -76,6 +77,7 @@ app.use((req, res, next) => {
 
   if (!req.url.startsWith('/api')) {
     if (
+      req.url.startsWith('/account-admin') ||
       req.url.startsWith('/gdt') ||
       req.url.startsWith('/invoice-downloader') ||
       req.url.startsWith('/easyinvoice') ||
@@ -91,6 +93,8 @@ app.use((req, res, next) => {
   }
   next();
 });
+
+app.post('/api/account-admin', accountAdmin);
 
 // Memory store for active sessions and logs
 interface SessionData {
