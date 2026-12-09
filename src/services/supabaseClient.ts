@@ -131,7 +131,7 @@ export const validateAccountSession = async (): Promise<SupabaseUser | null> => 
  return mapProfile(p);
 };
 export const loginWithSupabase = async (usernameOrEmail:string,password:string,remember=true): Promise<{success:boolean;user?:SupabaseUser;error?:string}> => {
- if(!getSupabaseConfig().isConfigured) return {success:false,error:'Chưa cấu hình Supabase.'};
+ if(!getSupabaseConfig().isConfigured) return {success:false,error:'Hệ thống chưa được cấu hình kết nối. Vui lòng liên hệ quản trị viên.'};
  const client=getSupabaseClient();
  const input=usernameOrEmail.trim().toLowerCase();
  const email=input.includes('@')?input:input+'@hoadondientu.vn';
@@ -149,8 +149,11 @@ export const listSupabaseUsers = async (): Promise<SupabaseUser[]> => {
 };
 const adminAction=async(body:object):Promise<{success:boolean;error?:string}>=>{
  try{
- const {data,error}=await getSupabaseClient().functions.invoke('account-admin',{body});
- if(error) return {success:false,error:'Không thể thực hiện thao tác quản trị. Kiểm tra quyền và Edge Function.'};
+ const {data:{session}}=await getSupabaseClient().auth.getSession();
+ if(!session) return {success:false,error:'Phiên đăng nhập không hợp lệ.'};
+ const response=await fetch('/api/account-admin',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.access_token},body:JSON.stringify(body)});
+ const data=await response.json();
+ if(!response.ok) return {success:false,error:data?.error||'Không thể thực hiện thao tác quản trị.'};
  return data?.success?{success:true}:{success:false,error:data?.error||'Thao tác thất bại.'};
  }catch{return {success:false,error:'Lỗi kết nối Supabase.'};}
 };
