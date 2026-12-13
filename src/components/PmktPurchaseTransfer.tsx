@@ -5,6 +5,15 @@ import type {GDTInvoice} from '../types';
 // This origin is injected by the deployment configuration, never hard-coded.
 const configuredParentOrigin = import.meta.env.VITE_PMKT_ORIGIN?.trim() || '';
 function getParentOrigin(): string | null {
+ // Desktop uses a dynamic loopback port. Require the explicit origin and the browser's actual parent referrer.
+ try {
+  const requested = new URLSearchParams(window.location.search).get('pmktDesktopOrigin');
+  if (requested && document.referrer) {
+   const local = new URL(requested);
+   const parent = new URL(document.referrer);
+   if (local.protocol === 'http:' && local.hostname === '127.0.0.1' && local.port && local.origin === requested && parent.origin === local.origin && window.parent !== window) return local.origin;
+  }
+ } catch { /* Fall back to the configured online origin. */ }
  try {
   const parsed = new URL(configuredParentOrigin);
   if (!['https:', 'http:'].includes(parsed.protocol) || parsed.origin !== configuredParentOrigin || parsed.username || parsed.password) return null;
@@ -33,6 +42,7 @@ export function PmktPurchaseTransfer({selected,invoices}:{selected:GDTInvoice[];
    if(download){const zip=new JSZip();files.forEach((f,i)=>zip.file(`${i+1}_${f.name.replace(/[^\w.-]/g,'_')}`,f.xml));const blob=await zip.generateAsync({type:'blob'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='Hoa_don_mua_vao_XML.zip';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);setStatus('Đã tải XML đã chọn.');}
    else{
     if(!parentOrigin)throw Error('Chưa cấu hình origin PMKT.');
+    if(new URL(parentOrigin).hostname==='127.0.0.1' && !window.confirm('Chuyển XML các hóa đơn đã chọn đến HoangMySoft đang chạy trên máy này ('+parentOrigin+')?')) return;
     const batches:typeof files[]=[];let batch:typeof files=[],size=0;
     for(const file of files){
      if(batch.length>=20||size+file.xml.length>10*1024*1024){batches.push(batch);batch=[];size=0;}
