@@ -194,3 +194,30 @@ test('enforces >= 5M mixed-payment proof and avoids false near-20M warning from 
   assert.ok(cashCodes.includes('CASH_LIMIT_5M_2025'));
   assert.ok(!cashCodes.includes('NEAR_THRESHOLD_AMOUNT'));
 });
+
+test('does not flag sold invoices when overall K coefficient is safe (e.g. 1.01 <= 1.2)', () => {
+  const purchase1 = makeInvoice({
+    id: 'p_nov',
+    loaiHdon: 'purchase',
+    tdlap: '2026-11-15T10:00:00',
+    tgtcthue: 100000000,
+    tgtttbso: 110000000,
+    htttoan: 'CK'
+  });
+  const sold1 = makeInvoice({
+    id: 's_dec',
+    loaiHdon: 'sold',
+    tdlap: '2026-12-05T10:00:00',
+    tgtcthue: 101000000,
+    tgtttbso: 111100000,
+    htttoan: 'CK'
+  });
+
+  const summary = analyzeInvoicesRisk([purchase1, sold1], [], {}, DEFAULT_RISK_CONFIG);
+  assert.equal(summary.kStatus, 'normal');
+  assert.ok(Math.abs(summary.kValue - 1.01) < 0.01);
+
+  const soldFlags = summary.assessmentsById['s_dec'].flags.map(f => f.code);
+  assert.ok(!soldFlags.includes('K_EXCEEDS_THRESHOLD'), 'Sold invoice must not be flagged when overall K is safe');
+});
+

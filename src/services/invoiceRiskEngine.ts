@@ -554,7 +554,7 @@ export function analyzeInvoicesRisk(
           legalBasis: 'Quy chế kiểm soát Hệ số K (QĐ/TCT)',
           weight: 35
         });
-      } else if (kStatus === 'warning' || (monthK && monthK.status === 'warning' && monthK.soldBeforeTax > 0)) {
+      } else if (kStatus === 'warning') {
         const displayK = Number.isFinite(kValue) ? kValue.toFixed(2) : '∞';
         const monthKText = monthK && Number.isFinite(monthK.kValue) ? ` (Tháng ${invMonth}: K = ${monthK.kValue.toFixed(2)})` : '';
         flags.push({

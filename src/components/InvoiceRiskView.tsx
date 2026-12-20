@@ -310,7 +310,7 @@ export const InvoiceRiskView: React.FC<InvoiceRiskViewProps> = ({
           : 'An toàn';
 
   return (
-    <div className="flex-1 flex flex-col bg-slate-50 px-3 sm:px-5 py-2.5 space-y-2 overflow-y-auto no-scrollbar">
+    <div className="flex-1 flex flex-col bg-slate-50 px-3 sm:px-4 py-2 space-y-1.5 overflow-hidden h-full min-h-0">
       {/* Top Action & Title Strip */}
       <div className="bg-white border border-slate-200 rounded-lg py-2 px-3.5 flex flex-wrap items-center justify-between gap-2 shrink-0 shadow-2xs">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -440,9 +440,15 @@ export const InvoiceRiskView: React.FC<InvoiceRiskViewProps> = ({
         </div>
       </div>
 
-      {/* Collapsible Watchlist Manager Drawer */}
+      {/* Collapsible Watchlist Manager Modal */}
       {showWatchlistPanel && (
-        <div className="bg-white border border-slate-200 rounded-lg p-4 space-y-3">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-2xs p-4"
+          onClick={e => {
+            if (e.target === e.currentTarget) setShowWatchlistPanel(false);
+          }}
+        >
+          <div className="bg-white border border-slate-200 rounded-xl shadow-2xl max-w-5xl w-full max-h-[88vh] flex flex-col overflow-hidden p-4 space-y-3">
           <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
             <div>
               <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wide">
@@ -604,6 +610,7 @@ export const InvoiceRiskView: React.FC<InvoiceRiskViewProps> = ({
               </div>
             </div>
           </div>
+          </div>
         </div>
       )}
 
@@ -678,111 +685,140 @@ export const InvoiceRiskView: React.FC<InvoiceRiskViewProps> = ({
           </button>
         </div>
 
-        {showAnalyticsPanel && (riskSummary.kByMonth.length > 0 || riskSummary.topSuppliers.length > 0) && (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pt-2 border-t border-slate-100">
-            {/* Monthly K breakdown */}
-            <div className="border border-slate-200 rounded-lg overflow-hidden">
-              <div className="bg-slate-50 px-3 py-1.5 border-b border-slate-200 flex items-center justify-between text-[11px] font-semibold text-slate-700">
-                <span>Hệ số K theo tháng (Bán ra / Mua vào chưa thuế)</span>
-                <span className="font-mono tabular-nums text-slate-500">
-                  Mua: {formatMoney(riskSummary.totalPurchaseBeforeTax)} · Bán: {formatMoney(riskSummary.totalSoldBeforeTax)}
-                </span>
+      </div>
+
+      {/* Monthly K & Supplier Concentration Analytics Modal */}
+      {showAnalyticsPanel && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-2xs p-4"
+          onClick={e => {
+            if (e.target === e.currentTarget) setShowAnalyticsPanel(false);
+          }}
+        >
+          <div className="bg-white border border-slate-200 rounded-xl shadow-2xl max-w-5xl w-full max-h-[85vh] flex flex-col overflow-hidden p-4 space-y-3">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2 shrink-0">
+              <div>
+                <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wide">
+                  Bảng Phân Tích Hệ Số K Theo Tháng &amp; Tỷ Trọng Nhà Cung Cấp
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Kiểm tra chi tiết tỷ lệ K từng kỳ và mức độ tập trung đầu vào nhà cung cấp.
+                </p>
               </div>
-              <div className="max-h-44 overflow-y-auto">
-                <table className="w-full text-[11px]">
-                  <thead className="bg-slate-50 text-slate-500 border-b border-slate-200 sticky top-0">
-                    <tr>
-                      <th className="px-2.5 py-1 text-left">Tháng</th>
-                      <th className="px-2.5 py-1 text-right">Mua chưa thuế</th>
-                      <th className="px-2.5 py-1 text-right">Bán chưa thuế</th>
-                      <th className="px-2.5 py-1 text-right">Hệ số K</th>
-                      <th className="px-2.5 py-1 text-center">Đánh giá</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
-                    {riskSummary.kByMonth.map(m => (
-                      <tr key={m.period} className="hover:bg-slate-50">
-                        <td className="px-2.5 py-1 text-slate-800 font-semibold">{m.period}</td>
-                        <td className="px-2.5 py-1 text-right text-slate-700">{formatMoney(m.purchaseBeforeTax)}</td>
-                        <td className="px-2.5 py-1 text-right text-slate-700">{formatMoney(m.soldBeforeTax)}</td>
-                        <td className="px-2.5 py-1 text-right font-bold text-slate-900">
-                          {Number.isFinite(m.kValue) ? m.kValue.toFixed(2) : '∞'}
-                        </td>
-                        <td className="px-2.5 py-1 text-center font-sans">
-                          {m.status === 'no_input' ? (
-                            <span className="inline-block px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 font-semibold text-[10px]">
-                              Thiếu đầu vào
-                            </span>
-                          ) : m.status === 'warning' ? (
-                            <span className="inline-block px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold text-[10px]">
-                              Vượt ngưỡng
-                            </span>
-                          ) : (
-                            <span className="inline-block px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 font-medium text-[10px]">
-                              Ổn định
-                            </span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <button
+                type="button"
+                onClick={() => setShowAnalyticsPanel(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 rounded cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
 
-            {/* Top suppliers concentration */}
-            <div className="border border-slate-200 rounded-lg overflow-hidden">
-              <div className="bg-slate-50 px-3 py-1.5 border-b border-slate-200 flex items-center justify-between text-[11px] font-semibold text-slate-700">
-                <span>Tỷ trọng Nhà cung cấp đầu vào (Phát hiện tập trung bất thường)</span>
-                <span className="text-slate-500">Ngưỡng ≥ {riskConfig.supplierConcentrationLimit}%</span>
-              </div>
-              <div className="max-h-44 overflow-y-auto">
-                <table className="w-full text-[11px]">
-                  <thead className="bg-slate-50 text-slate-500 border-b border-slate-200 sticky top-0">
-                    <tr>
-                      <th className="px-2.5 py-1 text-left">MST</th>
-                      <th className="px-2.5 py-1 text-left">Nhà cung cấp</th>
-                      <th className="px-2.5 py-1 text-right">Số HĐ</th>
-                      <th className="px-2.5 py-1 text-right">Giá trị</th>
-                      <th className="px-2.5 py-1 text-right">Tỷ trọng</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {riskSummary.topSuppliers.length === 0 ? (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 flex-1 min-h-0 overflow-y-auto pr-1">
+              {/* Monthly K breakdown */}
+              <div className="border border-slate-200 rounded-lg overflow-hidden flex flex-col">
+                <div className="bg-slate-50 px-3 py-1.5 border-b border-slate-200 flex items-center justify-between text-[11px] font-semibold text-slate-700 shrink-0">
+                  <span>Hệ số K theo tháng (Bán ra / Mua vào chưa thuế)</span>
+                  <span className="font-mono tabular-nums text-slate-500">
+                    Mua: {formatMoney(riskSummary.totalPurchaseBeforeTax)} · Bán: {formatMoney(riskSummary.totalSoldBeforeTax)}
+                  </span>
+                </div>
+                <div className="overflow-y-auto flex-1 max-h-72">
+                  <table className="w-full text-[11px]">
+                    <thead className="bg-slate-50 text-slate-500 border-b border-slate-200 sticky top-0">
                       <tr>
-                        <td colSpan={5} className="px-3 py-6 text-center text-slate-400">
-                          Chưa có hóa đơn mua vào để phân tích tỷ trọng NCC.
-                        </td>
+                        <th className="px-2.5 py-1 text-left">Tháng</th>
+                        <th className="px-2.5 py-1 text-right">Mua chưa thuế</th>
+                        <th className="px-2.5 py-1 text-right">Bán chưa thuế</th>
+                        <th className="px-2.5 py-1 text-right">Hệ số K</th>
+                        <th className="px-2.5 py-1 text-center">Đánh giá</th>
                       </tr>
-                    ) : (
-                      riskSummary.topSuppliers.map(s => {
-                        const isOver = s.sharePercent >= riskConfig.supplierConcentrationLimit && s.invoiceCount >= 3;
-                        return (
-                          <tr key={s.taxCode} className="hover:bg-slate-50">
-                            <td className="px-2.5 py-1 font-mono text-slate-700 whitespace-nowrap">{s.taxCode}</td>
-                            <td className="px-2.5 py-1 text-slate-800 max-w-[180px] truncate" title={s.name}>
-                              {s.name}
-                            </td>
-                            <td className="px-2.5 py-1 text-right font-mono tabular-nums text-slate-600">{s.invoiceCount}</td>
-                            <td className="px-2.5 py-1 text-right font-mono tabular-nums text-slate-800">
-                              {formatMoney(s.amountBeforeTax)}
-                            </td>
-                            <td className="px-2.5 py-1 text-right font-mono tabular-nums font-bold">
-                              <span className={isOver ? 'text-amber-700' : 'text-slate-700'}>
-                                {s.sharePercent.toFixed(1)}%
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
+                      {riskSummary.kByMonth.map(m => (
+                        <tr key={m.period} className="hover:bg-slate-50">
+                          <td className="px-2.5 py-1 text-slate-800 font-semibold">{m.period}</td>
+                          <td className="px-2.5 py-1 text-right text-slate-700">{formatMoney(m.purchaseBeforeTax)}</td>
+                          <td className="px-2.5 py-1 text-right text-slate-700">{formatMoney(m.soldBeforeTax)}</td>
+                          <td className="px-2.5 py-1 text-right font-bold text-slate-900">
+                            {Number.isFinite(m.kValue) ? m.kValue.toFixed(2) : '∞'}
+                          </td>
+                          <td className="px-2.5 py-1 text-center font-sans">
+                            {m.status === 'no_input' ? (
+                              <span className="inline-block px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 font-semibold text-[10px]">
+                                Thiếu đầu vào
                               </span>
-                            </td>
-                          </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
-                </table>
+                            ) : m.status === 'warning' ? (
+                              <span className="inline-block px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold text-[10px]">
+                                Vượt ngưỡng
+                              </span>
+                            ) : (
+                              <span className="inline-block px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 font-medium text-[10px]">
+                                Ổn định
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Top suppliers concentration */}
+              <div className="border border-slate-200 rounded-lg overflow-hidden flex flex-col">
+                <div className="bg-slate-50 px-3 py-1.5 border-b border-slate-200 flex items-center justify-between text-[11px] font-semibold text-slate-700 shrink-0">
+                  <span>Tỷ trọng Nhà cung cấp đầu vào (Phát hiện tập trung bất thường)</span>
+                  <span className="text-slate-500">Ngưỡng ≥ {riskConfig.supplierConcentrationLimit}%</span>
+                </div>
+                <div className="overflow-y-auto flex-1 max-h-72">
+                  <table className="w-full text-[11px]">
+                    <thead className="bg-slate-50 text-slate-500 border-b border-slate-200 sticky top-0">
+                      <tr>
+                        <th className="px-2.5 py-1 text-left">MST</th>
+                        <th className="px-2.5 py-1 text-left">Nhà cung cấp</th>
+                        <th className="px-2.5 py-1 text-right">Số HĐ</th>
+                        <th className="px-2.5 py-1 text-right">Giá trị</th>
+                        <th className="px-2.5 py-1 text-right">Tỷ trọng</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {riskSummary.topSuppliers.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="px-3 py-6 text-center text-slate-400">
+                            Chưa có hóa đơn mua vào để phân tích tỷ trọng NCC.
+                          </td>
+                        </tr>
+                      ) : (
+                        riskSummary.topSuppliers.map(s => {
+                          const isOver = s.sharePercent >= riskConfig.supplierConcentrationLimit && s.invoiceCount >= 3;
+                          return (
+                            <tr key={s.taxCode} className="hover:bg-slate-50">
+                              <td className="px-2.5 py-1 font-mono text-slate-700 whitespace-nowrap">{s.taxCode}</td>
+                              <td className="px-2.5 py-1 text-slate-800 max-w-[180px] truncate" title={s.name}>
+                                {s.name}
+                              </td>
+                              <td className="px-2.5 py-1 text-right font-mono tabular-nums text-slate-600">{s.invoiceCount}</td>
+                              <td className="px-2.5 py-1 text-right font-mono tabular-nums text-slate-800">
+                                {formatMoney(s.amountBeforeTax)}
+                              </td>
+                              <td className="px-2.5 py-1 text-right font-mono tabular-nums font-bold">
+                                <span className={isOver ? 'text-amber-700' : 'text-slate-700'}>
+                                  {s.sharePercent.toFixed(1)}%
+                                </span>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* Flagged Invoices Filter & Table */}
       <div className="bg-white border border-slate-200 rounded-lg overflow-hidden flex flex-col flex-1 min-h-0 shadow-2xs">
@@ -826,7 +862,7 @@ export const InvoiceRiskView: React.FC<InvoiceRiskViewProps> = ({
           </div>
         </div>
 
-        <div className="overflow-x-auto flex-1 overflow-y-auto no-scrollbar">
+        <div className="overflow-x-auto flex-1 overflow-y-auto no-scrollbar min-h-0">
           <table className="w-full text-xs text-left border-collapse">
             <thead className="bg-slate-50 text-[11px] text-slate-600 border-b border-slate-200 sticky top-0 z-10">
               <tr>
