@@ -657,7 +657,7 @@ export default function App() {
           const index = prev.findIndex(item => item.id === inv.id);
           if (index < 0) return prev;
           const updated = [...prev];
-          updated[index] = cached;
+          updated[index] = {...cached,...(prev[index].rawXml?{rawXml:prev[index].rawXml}:{})};
           return updated;
         });
         return false;
@@ -2295,7 +2295,7 @@ export default function App() {
           />
         ) : (
           <>
-            <PmktPurchaseTransfer selected={selectedInvoices} invoices={invoices}/>
+            <PmktPurchaseTransfer selected={selectedInvoices} invoices={invoices} resolveXml={async invoice=>{if(!gdtSession?.token)throw Error('Phiên Cổng Thuế chưa có hoặc đã hết hạn. Đăng nhập lại để tải XML.');const enriched=await executeGdtInvoiceDetail(invoice,gdtSession.token,gdtSession.cookieHeader);if(!enriched?.rawXml)throw Error('Cổng Thuế chưa trả XML gốc. Kiểm tra phiên đăng nhập và thử lại.');setInvoices(prev=>prev.map(i=>i.id===invoice.id?{...i,...enriched}:i));return enriched.rawXml;}}/>
             {/* Stats Bar (standalone downloader only) */}
             {!embeddedPurchaseMode && <TaxSummaryDashboard invoices={filteredInvoices} invoiceType={filters.invoiceType} />}
 
